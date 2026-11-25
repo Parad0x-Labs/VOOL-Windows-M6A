@@ -2912,6 +2912,21 @@ def _turn_user_text(context: dict[str, Any] | None) -> str | None:
     return text if isinstance(text, str) else None
 
 
+def _address_typed_this_turn(address: Any, context: dict[str, Any] | None) -> bool:
+    """Windows (0.7.5, Code Integration's 0.7.3 nit): whether `address` is a wallet address the person typed in this
+    turn's own message, whole. Such an address is their own choice, not the model's pick, so the which-one hold lets it
+    through. False with no message to read, for anything not shaped like an address, and for a part of one."""
+    from core.wallet import transfers
+
+    value = str(address or "").strip()
+    text = _turn_user_text(context)
+    if not value or text is None or not transfers.destination_family(value):
+        return False
+    fold = value.lower().startswith("0x")  # an EVM address in any case; a base58 one exactly as typed
+    pattern = r"(?<![0-9A-Za-z])" + re.escape(value) + r"(?![0-9A-Za-z])"
+    return bool(re.search(pattern, text, re.IGNORECASE if fold else 0))
+
+
 def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: dict[str, Any] | None) -> RuntimeExecutionResult:
     """The model-facing wallet surface: status, propose, simulate, payment_status.
 
@@ -2977,7 +2992,8 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
                     details={"observation": _tool_observation(intent=intent, tool_surface="wallet", ok=True, status="recipient_ambiguous")},
                 )
 
-            asked = _asked_recipient_question(str(args.get("destination") or ""), context)
+            typed_by_person = _address_typed_this_turn(args.get("destination"), context)
+            asked = "" if typed_by_person else _asked_recipient_question(str(args.get("destination") or ""), context)
             if asked:
                 return _still_asked(asked)
             fitted = transfers.explicit_address_hints(str(args.get("destination") or ""), chain=str(args.get("chain") or ""),
@@ -3033,7 +3049,7 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
                         choices=list(resolution.get("choices") or []) or None, suggestions=list(resolution.get("suggestions") or []) or None)},
                 )
             recipient = recipient_outcome.snapshots[0]
-            asked = _asked_about_resolved_recipient(recipient, context)
+            asked = "" if typed_by_person else _asked_about_resolved_recipient(recipient, context)
             if asked:
                 return _still_asked(asked)
             pinned_network = str(recipient.get("chain_network") or "") if recipient.get("resolution") == "contact" else ""
