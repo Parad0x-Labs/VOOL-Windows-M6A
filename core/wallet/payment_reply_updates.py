@@ -14,9 +14,12 @@ never linked and never written to. Each proposal gets at most one line. Off Wind
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import threading
 import time
+from collections.abc import Iterator
 from typing import Any
 
 #: the transcript artifact kind the chat page's idle refresh pulls in (core/vool_chat_page.py refreshReminderArtifacts)
@@ -51,6 +54,23 @@ def _path():
     return data_path(_FILE)
 
 
+@contextlib.contextmanager
+def _locked() -> Iterator[None]:
+    """This process's threads, then every process (the API and the daemon may both write the links), one at a time.
+    Held only to read and save the links; the chat line is written after it is released."""
+    from core import os_file_lock
+
+    with _LOCK:
+        lock_path = _path().with_suffix(".lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock_path, "a+b") as handle:
+            os_file_lock.lock_exclusive(handle.fileno())
+            try:
+                yield
+            finally:
+                os_file_lock.unlock(handle.fileno())
+
+
 def _load() -> dict[str, dict[str, Any]] | None:
     """The links, {} when there are none yet, or None when the file exists but can't be read (then nothing is saved, so
     the other links are never dropped by a save over an empty read)."""
@@ -75,7 +95,7 @@ def _save(links: dict[str, dict[str, Any]]) -> None:
             links.pop(key, None)
     path = _path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")  # never another writer's tmp
     tmp.write_text(json.dumps(links, indent=1, sort_keys=True), encoding="utf-8")
     tmp.replace(path)
 
@@ -85,7 +105,7 @@ def remember(proposal_id: str, session_id: str) -> bool:
     pid, sid = str(proposal_id or "").strip(), str(session_id or "").strip()
     if not _windows() or not pid or not sid or _private(sid):
         return False
-    with _LOCK:
+    with _locked():
         links = _load()
         if links is None:
             return False
@@ -129,7 +149,7 @@ def _settled(pid: str, state: str, *, tx_id: str) -> bool:
 
     if not _windows() or not pid or state not in (transfers.STATE_CONFIRMED, transfers.STATE_FAILED_ON_CHAIN):
         return False
-    with _LOCK:
+    with _locked():
         links = _load()
         link = (links or {}).get(pid)
         if links is None or link is None or link.get("posted"):
