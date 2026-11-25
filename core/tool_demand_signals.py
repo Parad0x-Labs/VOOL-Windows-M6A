@@ -137,8 +137,10 @@ _WALLET_NOT_A_QUESTION = r"^(?!\s*(?:did|have|has|was|were|how|why|when)\b)(?![^
 #: "did"; with "was"/"were" and a subject ("was it...", "were we..."); with "have"/"has", who, and a past send ("have I paid...", "has Tomas sent..."); or with
 #: "how"/"why"/"when" and a question verb ("how do I send...", "when will you send..."). Every request still reads,
 #: also one put as a question ("can you send 1 SOL to Bob?") or opening with a clause ("When you can, send...").
+#: The guard reads each sentence on its own (0.7.5, Chief of Staff): a request after an unrelated question ("Did you
+#: see that? Send 1 SOL to Bob") is still a request, so the send has to come in the sentence the guard checked.
 _WALLET_NOT_ASKED_ABOUT = (
-    r"^(?!\s*did\b)"
+    r"(?:^|(?<=[.?!\n]))(?!\s*did\b)"
     r"(?!\s*(?:was|were)\s+(?:i|you|we|they|he|she|it|that|this|there|the)\b)"
     r"(?!\s*(?:have|has)\s+[\w'-]+\s+(?:already\s+|ever\s+|actually\s+)?(?:sent|paid|transferred)\b)"
     r"(?!\s*(?:how|why|when)\s+(?:do|does|did|will|would|can|could|should|is|are|was|were|has|have|had|to|much|many|long|often)\b)"
@@ -1161,7 +1163,7 @@ _X_ASK_TO_ACT = re.compile(
 #: "how do I pay Testy 1 USDT"): asked about, not asked for. The "to" arm reads no question about a past or
 #: possible payment ("did you send 1 SOL to Bob?"). Off Windows the rule in _RULES is the one Mac ships.
 _WINDOWS_WALLET_PROPOSE = re.compile(
-    rf"{_WALLET_NOT_ASKED_ABOUT}[^\n]*?\b(?:pay|send|transfer|prepare|propose)\b(?:[^.?!]|\.(?=\d)){{0,60}}?\b{_WALLET_COIN}\b(?:[^.?!]|\.(?=\d)){{0,60}}?\bto\b"
+    rf"{_WALLET_NOT_ASKED_ABOUT}(?:[^.?!\n]|\.(?=\d))*?\b(?:pay|send|transfer|prepare|propose)\b(?:[^.?!]|\.(?=\d)){{0,60}}?\b{_WALLET_COIN}\b(?:[^.?!]|\.(?=\d)){{0,60}}?\bto\b"
     rf"|\b(?:pay|send|transfer)\b(?:[^.?!]|\.(?=\d)){{0,60}}?\b(?:0x[0-9a-f]{{40}}|[1-9A-HJ-NP-Za-km-z]{{32,44}})\b(?:[^.?!]|\.(?=\d)){{0,60}}?\b\d[\d,]*(?:\.\d+)?\s*{_WALLET_COIN}\b"
     rf"|\b(?:pay|send|transfer)\b(?:[^.?!]|\.(?=\d)){{0,60}}?\b\d[\d,]*(?:\.\d+)?\s*{_WALLET_COIN}\b(?:[^.?!]|\.(?=\d)){{0,60}}?\b(?:0x[0-9a-f]{{40}}|[1-9A-HJ-NP-Za-km-z]{{32,44}})\b"
     rf"|{_WALLET_NOT_A_QUESTION}[^\n]*?\b(?:pay|send|transfer)\s+{_WALLET_PAYEE_WORD}(?:\s+{_WALLET_PAYEE_WORD}){{0,2}}\s+\d[\d,]*(?:\.\d+)?\s*{_WALLET_COIN}\b",
