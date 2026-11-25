@@ -9,7 +9,7 @@ from. When the transfer settles (core/wallet/settlement.py apply_transition, the
 failed_on_chain), :func:`settled` adds one line to that chat, the same way a reminder is delivered
 (core/persistent_memory.py append_assistant_artifact_event): that the payment went through, or that it failed on the
 network. The waiting line itself is never rewritten: its verified mark is bound to its own bytes. A private chat is
-never linked and never written to. Each proposal gets at most one line. Off Windows nothing is kept or written.
+never linked and never written to, nor is a chat deleted or forgotten since. Each proposal gets at most one line. Off Windows nothing is kept or written.
 """
 
 from __future__ import annotations
@@ -45,6 +45,21 @@ def _private(session_id: str) -> bool:
 
         return bool(is_private(session_id))
     except Exception:  # an unreadable private-chat store is treated as private: nothing is written
+        return True
+
+
+def _gone(session_id: str) -> bool:
+    """True when the chat was deleted or its transcript forgotten since the proposal: its tombstone says deleted, or
+    no line of it is left (a live chat still holds at least the reply that proposed the payment). Unreadable: gone."""
+    try:
+        from core.context_namespace import load_chat_namespace
+        from core.persistent_memory import recent_conversation_events
+
+        namespace = load_chat_namespace(session_id)
+        if namespace is not None and namespace.lifecycle_state == "deleted":
+            return True
+        return not recent_conversation_events(session_id, limit=1, include_artifacts=True)
+    except Exception:
         return True
 
 
@@ -98,6 +113,17 @@ def _save(links: dict[str, dict[str, Any]]) -> None:
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")  # never another writer's tmp
     tmp.write_text(json.dumps(links, indent=1, sort_keys=True), encoding="utf-8")
     tmp.replace(path)
+
+
+def remember_proposed(proposal_id: str, source_context: Any) -> bool:
+    """On Windows, keep the chat a tool call's `source_context` names as the one `proposal_id` was proposed in; True
+    when it was kept. Never raises: a proposal stands whatever happens here."""
+    try:
+        if not _windows() or not isinstance(source_context, dict):
+            return False
+        return remember(proposal_id, str(source_context.get("runtime_session_id") or source_context.get("session_id") or ""))
+    except Exception:
+        return False
 
 
 def remember(proposal_id: str, session_id: str) -> bool:
@@ -158,7 +184,7 @@ def _settled(pid: str, state: str, *, tx_id: str) -> bool:
         link["posted"] = state  # marked before the write: a line is written at most once, never twice
         _save(links)
     proposal = proposals.get_proposal(pid)
-    if proposal is None or not sid or _private(sid):
+    if proposal is None or not sid or _private(sid) or _gone(sid):
         return False
     text = update_text(proposal, state, tx_id=tx_id)
     if not text:
@@ -169,4 +195,4 @@ def _settled(pid: str, state: str, *, tx_id: str) -> bool:
                                                 artifact={"proposal_id": pid, "state": state}))
 
 
-__all__ = ["ARTIFACT_KIND", "MAX_LINKS", "remember", "settled", "update_text"]
+__all__ = ["ARTIFACT_KIND", "MAX_LINKS", "remember", "remember_proposed", "settled", "update_text"]
