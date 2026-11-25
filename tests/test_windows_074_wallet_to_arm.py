@@ -28,6 +28,9 @@ QUESTIONS = [
     "how do I send 1 USDT to Testy",
     "why did you send 0.5 SOL to Bob?",
     "when will you send 1 USDT to Testy",
+    # each sentence is read on its own (0.7.5, Chief of Staff): the question is still a question after another one
+    "Thanks. Did you send 1 SOL to Bob?",
+    "did you send 1.5 SOL to Bob?",
 ]
 REQUESTS = [
     "send 1 SOL to Bob",
@@ -41,6 +44,9 @@ REQUESTS = [
     "can you send 1 SOL to Bob?",
     "pay 0.5 USDT to Testy",
     "ok. transfer 2 USDC to Tomas Berg now",
+    # a request after an unrelated question is still a request (0.7.5, Chief of Staff)
+    "Did you see that? Send 1 SOL to Bob",
+    "did you see my last message?\nsend 1 SOL to Bob",
 ]
 
 
