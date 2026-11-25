@@ -52,11 +52,15 @@ def _lines(session_id: str) -> list[dict[str, Any]]:
 
 
 def _propose_in_chat(session_id: str, destination: str, amount: str = "0.001") -> dict[str, Any]:
+    """wallet.propose as the chat's tool lane calls it, and the turn's waiting reply in that chat's transcript."""
+    from core.persistent_memory import append_conversation_event
     from core.runtime_execution_tools import _dispatch_runtime_tool
 
     asked = _dispatch_runtime_tool("wallet.propose", {"destination": destination, "asset": "SOL", "amount": amount},
                                    source_context={"session_id": session_id})
     assert asked.ok and asked.status == "pending_approval", asked.response_text
+    append_conversation_event(session_id=session_id, user_input=f"send {destination} {amount} SOL",
+                              assistant_output="The payment is waiting for your approval.", source_context={})
     return asked.details["proposal"]
 
 
@@ -107,6 +111,57 @@ def test_on_windows_a_send_proposed_in_a_private_chat_is_never_linked(chain, mon
     _quote, result = _approve(proposal["proposal_id"])
     assert result["transfer"]["state"] == "confirmed"
     assert not links_file.exists() and _lines(sid) == []
+
+
+def test_on_windows_a_chat_deleted_before_the_send_confirms_gets_nothing(chain, monkeypatch) -> None:
+    from core.context_namespace import ensure_chat_namespace, load_chat_namespace, set_chat_namespace_state
+    from core.memory.entries import delete_conversation_session
+
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    node = chain
+    _wallet(node)
+    sid = _chat_id()
+    proposal = _propose_in_chat(sid, _person(node, usdt_account=False))
+    if load_chat_namespace(sid) is None:
+        ensure_chat_namespace(sid, project_id="", grant_confirmed_profile=True)
+    set_chat_namespace_state(sid, "deleted")  # what the chat's permanent delete does, tombstone first
+    delete_conversation_session(sid)
+    _quote, result = _approve(proposal["proposal_id"])
+    assert result["transfer"]["state"] == "confirmed"
+    assert _lines(sid) == [], "a deleted chat is not brought back by a payment line"
+
+
+def test_on_windows_a_chat_whose_transcript_was_forgotten_gets_nothing(chain, monkeypatch) -> None:
+    from core.memory.entries import delete_conversation_session
+
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    node = chain
+    _wallet(node)
+    sid = _chat_id()
+    proposal = _propose_in_chat(sid, _person(node, usdt_account=False))
+    delete_conversation_session(sid)
+    _quote, result = _approve(proposal["proposal_id"])
+    assert result["transfer"]["state"] == "confirmed"
+    assert _lines(sid) == []
+
+
+def test_on_windows_a_links_store_that_fails_never_changes_the_proposal(chain, monkeypatch) -> None:
+    from core.runtime_execution_tools import _dispatch_runtime_tool
+
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    monkeypatch.setattr(updates, "_save", lambda _links: (_ for _ in ()).throw(OSError("disk full")))
+    node = chain
+    _wallet(node)
+    asked = _dispatch_runtime_tool("wallet.propose", {"destination": _person(node, usdt_account=False), "asset": "SOL",
+                                                      "amount": "0.001"}, source_context={"session_id": _chat_id()})
+    assert asked.ok and asked.status == "pending_approval", asked.response_text
+
+
+@pytest.mark.parametrize("context", [None, "not a dict", {}, {"session_id": ""}])
+def test_a_tool_call_naming_no_chat_keeps_no_link_and_never_raises(monkeypatch, links_file, context) -> None:
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    assert updates.remember_proposed("p1", context) is False
+    assert not links_file.exists()
 
 
 # --- the settlement door: confirmed and failed_on_chain, nothing else ---------------------------------------------------
@@ -171,6 +226,7 @@ def written(monkeypatch):
     monkeypatch.setattr(proposals, "get_proposal", lambda pid: held.get(pid))
     monkeypatch.setattr(persistent_memory, "append_assistant_artifact_event", lambda **kw: lines.append(kw) or True)
     monkeypatch.setattr(updates, "_private", lambda _sid: False)
+    monkeypatch.setattr(updates, "_gone", lambda _sid: False)
     monkeypatch.setattr(gate, "_IS_WINDOWS", True)
     return lines
 
@@ -296,10 +352,16 @@ def test_the_chat_history_serves_the_line_to_the_page_refresh_and_the_companion(
         ("assistant", "Update: the payment went through.", "wallet_payment_update", "p9")]
 
 
-def test_the_chat_page_refresh_pulls_the_line_once_per_payment() -> None:
-    from core import vool_chat_page
+@pytest.mark.parametrize("windows", [True, False])
+def test_only_the_windows_chat_page_refresh_pulls_the_line_once_per_payment(monkeypatch, windows) -> None:
+    from core import generated_files, vool_chat_page
 
-    source = vool_chat_page.__loader__.get_source(vool_chat_page.__name__)
-    assert "&event_kind=reminder_delivery,paid_ai_answer,wallet_payment_update'" in source
-    assert ("m.artifact.kind === 'wallet_payment_update' && m.artifact.proposal_id ? 'payment:' + "
-            "String(m.artifact.proposal_id)") in source
+    monkeypatch.setattr(generated_files, "host_is_windows", lambda: windows)
+    page = vool_chat_page._host_chat_template()
+    pulls = "&event_kind=reminder_delivery,paid_ai_answer,wallet_payment_update'" in page
+    keyed = ("m.artifact.kind === 'wallet_payment_update' && m.artifact.proposal_id ? 'payment:' + "
+             "String(m.artifact.proposal_id)") in page
+    assert (pulls, keyed) == (windows, windows)
+    if not windows:
+        assert "wallet_payment_update" not in page
+        assert page == vool_chat_page._windows_cloud_off(vool_chat_page._VOOL_CHAT_HTML), "the Mac page, byte for byte"
