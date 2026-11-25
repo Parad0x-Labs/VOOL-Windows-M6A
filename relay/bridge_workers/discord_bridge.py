@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import time
 from pathlib import Path
 from typing import Any
@@ -30,13 +31,73 @@ from core.channel_gateway import ChannelRequest, process_channel_request
 from relay.channel_outbound import TOPIC_BY_PLATFORM
 
 REFUSAL_TEXT = "Not authorized. This VOOL is locked to its owner."
+#: Windows only (Jesse, 16 Nov: Windows-only fixes by default). On Windows the owner file follows the
+#: runtime's own home, is read and replaced through the sharing-violation retry, and is written
+#: owner-only. Off Windows the bridge keeps the Mac behaviour. Patched by tests.
+_IS_WINDOWS: bool = os.name == "nt"
 #: The owner file is present but unreadable: refuse everyone instead of pairing someone new.
 _OWNER_UNREADABLE = object()
 
 
 def _owner_file() -> Path:
+    if _IS_WINDOWS:
+        # The home the runtime itself uses: VOOL_HOME (or the legacy NULLA_HOME) when set, else the
+        # installed home under %LOCALAPPDATA%, never a second ~/.vool_runtime the app does not read.
+        from core.runtime_paths import active_vool_home
+
+        return active_vool_home() / "config" / "discord_bridge.json"
     home = Path(os.environ.get("VOOL_HOME") or (Path.home() / ".vool_runtime"))
     return home / "config" / "discord_bridge.json"
+
+
+#: FILE_ATTRIBUTE_REPARSE_POINT: a junction, a symlink or another reparse point on Windows.
+_REPARSE_POINT = 0x400
+
+
+def _linked(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & _REPARSE_POINT)
+
+
+def _something_unreadable_in_place(path: Path) -> bool:
+    r"""Windows: whether the owner file's place holds something VOOL must not trust, judged before the
+    file is read. Every unknown refuses everyone instead of pairing the first speaker:
+    - config\ (the folder holding the file) that is a link, a junction or any reparse point, even one
+      that resolves, or that is not a real folder;
+    - an owner file that is a link or a reparse point, or not a regular file;
+    - a dangling link anywhere above (it stats as not found), or a file where a folder above should be
+      (Windows reports that as ERROR_PATH_NOT_FOUND, not ENOTDIR).
+    Above config\, a folder is judged followed, so a home reached through a link to a folder pairs."""
+    try:
+        info = os.lstat(path.parent)
+    except FileNotFoundError:
+        info = None
+    except OSError:
+        return True
+    if info is not None:
+        if _linked(info) or not stat.S_ISDIR(info.st_mode):
+            return True
+        try:
+            entry = os.lstat(path)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        return _linked(entry) or not stat.S_ISREG(entry.st_mode)
+    for folder in path.parent.parents:
+        try:
+            info = os.stat(folder)
+        except FileNotFoundError:
+            try:
+                os.lstat(folder)
+                return True  # a dangling link where a folder should be
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return True
+        except OSError:
+            return True
+        return not stat.S_ISDIR(info.st_mode)
+    return False
 
 
 class DiscordBridge:
@@ -59,10 +120,32 @@ class DiscordBridge:
 
     def _load_owner(self) -> Any:
         path = _owner_file()
-        if not path.exists():
+        if _IS_WINDOWS:
+            # Only a file that is really not there is "no owner yet" (first use pairs). Path.exists()
+            # answers False for a symlink loop or a folder in the way and raises on access denied;
+            # each of those, and a linked config folder or owner file, refuses everyone instead.
+            if _something_unreadable_in_place(path):
+                print(f"[DiscordBridge] Owner file {path} is unreadable; refusing every Discord user.")
+                return _OWNER_UNREADABLE
+            try:
+                os.stat(path)
+            except FileNotFoundError:
+                return None
+            except OSError:
+                print(f"[DiscordBridge] Owner file {path} is unreadable; refusing every Discord user.")
+                return _OWNER_UNREADABLE
+        elif not path.exists():
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            if _IS_WINDOWS:
+                # A reader is refused for a moment while an antivirus scan or the indexer holds the
+                # file; without the retry one such moment would refuse every Discord user this run.
+                from core import windows_sharing_retry
+
+                text = windows_sharing_retry.read_text(path)
+            else:
+                text = path.read_text(encoding="utf-8")
+            data = json.loads(text)
             owner = str(data.get("owner_user_id") or "").strip() if isinstance(data, dict) else ""
         except (OSError, ValueError):
             owner = ""
@@ -74,6 +157,13 @@ class DiscordBridge:
     def _save_owner(self, user_id: str) -> None:
         path = _owner_file()
         try:
+            if _IS_WINDOWS:
+                # Owner-only, with the replace retried past a sharing violation: a lost save means a
+                # restart pairs whoever speaks first, and another account must not rewrite the owner.
+                from core.owner_only import write_private_file
+
+                write_private_file(path, json.dumps({"owner_user_id": str(user_id)}))
+                return
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(path.name + ".tmp")
             tmp.write_text(json.dumps({"owner_user_id": str(user_id)}), encoding="utf-8")
