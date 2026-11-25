@@ -89,6 +89,25 @@ def test_on_windows_a_promise_after_a_tool_ran_is_left_to_the_other_gates(monkey
     assert _guarded(response)["response"] == response
 
 
+#: Chief of Staff (0.7.5 review): how an honest "I'll start by checking" behaves, now that "start" is a promise verb
+START_BY_CHECKING = "I'll start by checking your Documents folder."
+
+
+def test_on_windows_start_by_checking_in_a_turn_that_ran_a_tool_is_kept(monkeypatch) -> None:
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    monkeypatch.setattr(validator, "_turn_ran_any_tool", lambda **_kwargs: True)
+    guarded = _guarded(START_BY_CHECKING)
+    assert guarded["response"] == START_BY_CHECKING
+    assert not (guarded.get("action_honesty_validator") or {}).get("applied")
+
+
+def test_on_windows_start_by_checking_with_no_tool_run_is_caught(monkeypatch) -> None:
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    monkeypatch.setattr(validator, "_turn_ran_any_tool", lambda **_kwargs: False)
+    guarded = _guarded(START_BY_CHECKING)
+    assert (guarded.get("action_honesty_validator") or {}).get("reason") == "unbacked_work_promise_removed", guarded
+
+
 def _served(chat, machine, monkeypatch, model_says: str) -> str:
     from core.memory_first_router import ModelExecutionDecision
 
