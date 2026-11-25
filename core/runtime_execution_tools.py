@@ -3059,6 +3059,11 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
 
             prepared = lifecycle.default_lifecycle(source_context=context).prepare(proposal.proposal_id)
             _forget_pending_recipient_choice(context)  # a proposal was made: no question is waiting on the person
+            if prepared.state == proposals.STATE_PENDING_APPROVAL:
+                # Windows (0.7.5): the chat that proposed it hears how the payment ends (core/wallet/payment_reply_updates.py)
+                from core.wallet import payment_reply_updates
+
+                payment_reply_updates.remember(prepared.proposal_id, str(context.get("runtime_session_id") or context.get("session_id") or ""))
             who = describe_snapshot(recipient) or prepared.destination
             text = (
                 f"Proposal {prepared.proposal_id}: {prepared.amount_minor} {prepared.asset} (minor units) to {who} on {prepared.network}. State: {prepared.state}.\n"

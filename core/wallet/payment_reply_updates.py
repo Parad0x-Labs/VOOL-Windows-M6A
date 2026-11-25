@@ -1,0 +1,152 @@
+"""Windows: the chat that proposed a payment hears how it ended on the network.
+
+0.7.3 row 4 (7e06b894) made a chat send that waits on its approval card say "The payment is waiting for your approval
+... Nothing has been signed or sent yet." Once the card was approved and the transfer confirmed, the chat still ended on
+that line while the card showed the confirmation (releases/0.7.4/CARRY-FROM-0.7.3.md, "Payment reply after approval").
+
+When wallet.propose in a chat leaves a proposal waiting on its approval card, :func:`remember` keeps which chat it came
+from. When the transfer settles (core/wallet/settlement.py apply_transition, the only way into confirmed and
+failed_on_chain), :func:`settled` adds one line to that chat, the same way a reminder is delivered
+(core/persistent_memory.py append_assistant_artifact_event): that the payment went through, or that it failed on the
+network. The waiting line itself is never rewritten: its verified mark is bound to its own bytes. A private chat is
+never linked and never written to. Each proposal gets at most one line. Off Windows nothing is kept or written.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from typing import Any
+
+#: the transcript artifact kind the chat page's idle refresh pulls in (core/vool_chat_page.py refreshReminderArtifacts)
+ARTIFACT_KIND = "wallet_payment_update"
+#: links kept at most; the oldest are dropped first, so a proposal nobody settles can't grow the file
+MAX_LINKS = 200
+_FILE = "wallet_payment_reply_links.json"
+_LOCK = threading.Lock()
+
+
+def _windows() -> bool:
+    try:
+        from core import windows_write_gate
+
+        return windows_write_gate.active()
+    except Exception:
+        return False
+
+
+def _private(session_id: str) -> bool:
+    try:
+        from core.private_chat import is_private
+
+        return bool(is_private(session_id))
+    except Exception:  # an unreadable private-chat store is treated as private: nothing is written
+        return True
+
+
+def _path():
+    from core.runtime_paths import data_path
+
+    return data_path(_FILE)
+
+
+def _load() -> dict[str, dict[str, Any]] | None:
+    """The links, {} when there are none yet, or None when the file exists but can't be read (then nothing is saved, so
+    the other links are never dropped by a save over an empty read)."""
+    try:
+        text = _path().read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        return None
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    return {str(k): v for k, v in raw.items() if isinstance(v, dict)}
+
+
+def _save(links: dict[str, dict[str, Any]]) -> None:
+    if len(links) > MAX_LINKS:
+        for key, _value in sorted(links.items(), key=lambda kv: float(kv[1].get("at") or 0))[: len(links) - MAX_LINKS]:
+            links.pop(key, None)
+    path = _path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(links, indent=1, sort_keys=True), encoding="utf-8")
+    tmp.replace(path)
+
+
+def remember(proposal_id: str, session_id: str) -> bool:
+    """On Windows, keep that `proposal_id` was proposed in chat `session_id`; True when it was kept."""
+    pid, sid = str(proposal_id or "").strip(), str(session_id or "").strip()
+    if not _windows() or not pid or not sid or _private(sid):
+        return False
+    with _LOCK:
+        links = _load()
+        if links is None:
+            return False
+        if pid in links:  # the same proposal asked about again keeps its first chat and any line already written
+            return False
+        links[pid] = {"session_id": sid, "at": time.time(), "posted": ""}
+        _save(links)
+    return True
+
+
+def update_text(proposal: Any, state: str, *, tx_id: str = "") -> str:
+    """The line the chat gets when the transfer of `proposal` reached `state`; "" for any other state."""
+    from core.wallet import chains, payment_review, transfers
+
+    amount, place = transfers.payment_words(proposal)
+    if state == transfers.STATE_CONFIRMED:
+        link = ""
+        try:
+            link = transfers.explorer_url(chains.resolve_network(proposal.network), tx_id)
+        except Exception:
+            link = ""
+        return (f"Update: the payment went through. {amount} to {payment_review.short_address(proposal.destination)} on "
+                f"{place} is confirmed by the network." + (f" Transaction: {link}" if link else ""))
+    if state == transfers.STATE_FAILED_ON_CHAIN:
+        return (f"Update: the payment did not go through. The network ran it and it failed, so the {amount} did not "
+                "move; only the network fee was charged.")
+    return ""
+
+
+def settled(proposal_id: str, state: str, *, tx_id: str = "") -> bool:
+    """On Windows, add the one line about how the payment ended to the chat that proposed it; True when it was added.
+    Never raises: a settlement is never changed by this."""
+    try:
+        return _settled(str(proposal_id or "").strip(), str(state or ""), tx_id=str(tx_id or ""))
+    except Exception:
+        return False
+
+
+def _settled(pid: str, state: str, *, tx_id: str) -> bool:
+    from core.wallet import proposals, transfers
+
+    if not _windows() or not pid or state not in (transfers.STATE_CONFIRMED, transfers.STATE_FAILED_ON_CHAIN):
+        return False
+    with _LOCK:
+        links = _load()
+        link = (links or {}).get(pid)
+        if links is None or link is None or link.get("posted"):
+            return False
+        sid = str(link.get("session_id") or "")
+        link["posted"] = state  # marked before the write: a line is written at most once, never twice
+        _save(links)
+    proposal = proposals.get_proposal(pid)
+    if proposal is None or not sid or _private(sid):
+        return False
+    text = update_text(proposal, state, tx_id=tx_id)
+    if not text:
+        return False
+    from core.persistent_memory import append_assistant_artifact_event
+
+    return bool(append_assistant_artifact_event(session_id=sid, text=text, artifact_kind=ARTIFACT_KIND,
+                                                artifact={"proposal_id": pid, "state": state}))
+
+
+__all__ = ["ARTIFACT_KIND", "MAX_LINKS", "remember", "settled", "update_text"]

@@ -533,6 +533,19 @@ def _human(minor: Any, decimals: int) -> str:
     return amounts.format_minor(int(minor), decimals) if minor is not None else ""
 
 
+def payment_words(proposal: Any) -> tuple[str, str]:
+    """A proposal's amount in its coin ("1 USDT") and its chain's name ("Solana"), for a sentence to the person; the
+    wallet's own units and the network id when the row can't be read that way."""
+    symbol = str(proposal.asset or "").upper()
+    try:
+        spec = chains.resolve_network(proposal.network)
+        token = next((t for t in chains.user_transfer_tokens(proposal.network) if str(t.symbol).upper() == symbol), None)
+        decimals = int((token or chains.native_asset(proposal.network)).decimals)
+        return f"{_human(proposal.amount_minor, decimals)} {symbol}", spec.display_name
+    except Exception:  # an unreadable row still gets a sentence, in the wallet's own units
+        return f"{proposal.amount_minor} {symbol} (minor units)", str(proposal.network)
+
+
 def pending_approval_reply(proposal_id: str) -> str:
     """On Windows, the chat's reply for a payment proposal that waits on its approval card: what it pays, to whom and
     where, and that approving the card sends it; "" when the proposal is not pending approval, and always off Windows.
@@ -547,15 +560,7 @@ def pending_approval_reply(proposal_id: str) -> str:
     proposal = proposals.get_proposal(str(proposal_id or ""))
     if proposal is None or proposal.state != proposals.STATE_PENDING_APPROVAL:
         return ""
-    symbol = str(proposal.asset or "").upper()
-    try:
-        spec = chains.resolve_network(proposal.network)
-        place = spec.display_name
-        token = next((t for t in chains.user_transfer_tokens(proposal.network) if str(t.symbol).upper() == symbol), None)
-        decimals = int((token or chains.native_asset(proposal.network)).decimals)
-        amount = f"{_human(proposal.amount_minor, decimals)} {symbol}"
-    except Exception:  # an unreadable row still gets the approval sentence, in the wallet's own units
-        place, amount = str(proposal.network), f"{proposal.amount_minor} {symbol} (minor units)"
+    amount, place = payment_words(proposal)
     return (
         f"The payment is waiting for your approval: {amount} to {payment_review.short_address(proposal.destination)} on "
         f"{place}. Approve the card with your PIN, biometric or external wallet to send it. "
