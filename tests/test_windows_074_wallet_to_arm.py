@@ -31,6 +31,8 @@ QUESTIONS = [
     # each sentence is read on its own (0.7.5, Chief of Staff): the question is still a question after another one
     "Thanks. Did you send 1 SOL to Bob?",
     "did you send 1.5 SOL to Bob?",
+    # a decimal point starts no sentence (0.7.5, Code Integration)
+    "did you pay 0.5 and send 1 SOL to Bob?",
 ]
 REQUESTS = [
     "send 1 SOL to Bob",
