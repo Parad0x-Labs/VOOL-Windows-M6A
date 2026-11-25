@@ -138,9 +138,10 @@ _WALLET_NOT_A_QUESTION = r"^(?!\s*(?:did|have|has|was|were|how|why|when)\b)(?![^
 #: "how"/"why"/"when" and a question verb ("how do I send...", "when will you send..."). Every request still reads,
 #: also one put as a question ("can you send 1 SOL to Bob?") or opening with a clause ("When you can, send...").
 #: The guard reads each sentence on its own (0.7.5, Chief of Staff): a request after an unrelated question ("Did you
-#: see that? Send 1 SOL to Bob") is still a request, so the send has to come in the sentence the guard checked.
+#: see that? Send 1 SOL to Bob") is still a request, so the send has to come in the sentence the guard checked. A
+#: decimal point ("0.5") starts no sentence (Code Integration).
 _WALLET_NOT_ASKED_ABOUT = (
-    r"(?:^|(?<=[.?!\n]))(?!\s*did\b)"
+    r"(?:^|(?<=[?!\n])|(?<=\.)(?!\d))(?!\s*did\b)"
     r"(?!\s*(?:was|were)\s+(?:i|you|we|they|he|she|it|that|this|there|the)\b)"
     r"(?!\s*(?:have|has)\s+[\w'-]+\s+(?:already\s+|ever\s+|actually\s+)?(?:sent|paid|transferred)\b)"
     r"(?!\s*(?:how|why|when)\s+(?:do|does|did|will|would|can|could|should|is|are|was|were|has|have|had|to|much|many|long|often)\b)"
