@@ -15160,6 +15160,13 @@ _WINDOWS_FILE_ACTIONS = (
      " menu.appendChild(off); }"),
     ("if (local) add(/Mac/.test(navigator.platform || '') ? pageT('msg.img_show_in_finder', 'Show in Finder') : 'Show in folder', () => revealImage(local));",
      "if (local) add('Show in folder', () => revealImage(local));"),
+    # Windows (0.7.5): the idle refresh also pulls how a payment proposed in this chat ended
+    # (core/wallet/payment_reply_updates.py), one line per payment
+    ("&event_kind=reminder_delivery,paid_ai_answer');",
+     "&event_kind=reminder_delivery,paid_ai_answer,wallet_payment_update');"),
+    ("      : (m.artifact && m.artifact.kind === 'paid_ai_answer' && m.artifact.proposal_id ? 'paid:' + String(m.artifact.proposal_id) : '');",
+     "      : (m.artifact && m.artifact.kind === 'paid_ai_answer' && m.artifact.proposal_id ? 'paid:' + String(m.artifact.proposal_id)\n"
+     "        : (m.artifact && m.artifact.kind === 'wallet_payment_update' && m.artifact.proposal_id ? 'payment:' + String(m.artifact.proposal_id) : ''));"),
 )
 
 
