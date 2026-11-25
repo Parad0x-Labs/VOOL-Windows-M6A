@@ -1482,7 +1482,10 @@ _WORK_PROMISE_RE = re.compile(
     r"\b(?:let\s+me|i['’]?ll|i\s+will|i['’]?m\s+going\s+to|i\s+am\s+going\s+to)\s+"
     r"(?:(?:now|just|quickly|first)\s+)*(?:go\s+ahead\s+and\s+)?"
     r"(?:pull|fetch|grab|get|gather|collect|check|look\s+(?:up|into)|search|find|retrieve|query|"
-    r"dig\s+(?:up|into)|track\s+down)\b"
+    r"dig\s+(?:up|into)|track\s+down|"
+    # 0.7.5 (claim 12 RCA, Bug Hunting): work promised for later in the turn's own words ("I'll handle your
+    # Documents backup tonight") is the same unbacked promise
+    r"handle|take\s+care\s+of|back\s+up|set\s+up|schedule|start)\b"
     r"|\bone\s+moment\s+while\s+i\b"
     r"|\bgive\s+me\s+a\s+(?:moment|sec(?:ond)?|minute)\b",
     re.IGNORECASE,
@@ -1490,6 +1493,22 @@ _WORK_PROMISE_RE = re.compile(
 #: "Ask again and I'll fetch the real data first", "Name the cities you want and I'll fetch ...": the
 #: work waits for the user's next step.
 _AFTER_YOU_OFFER_RE = re.compile(r"\band\s+(?:i['’]?ll|i\s+will)\b", re.IGNORECASE)
+#: 0.7.5 (claim 12 RCA, Bug Hunting): the "and I'll" offer holds only when what comes before it asks the person for
+#: their next step, an imperative to them at the start of the sentence ("Let me know which exchange account you want
+#: to check, and I'll pull the recent trades for you.", Steve's row 12 reply). A lead-in that asks nothing ("Sure, I can
+#: help with that, and I'll pull the recent trades for you.") is a promise like any other.
+_USER_IMPERATIVE_START_RE = re.compile(
+    r"^[\W_]*(?:(?:sure|ok|okay|got\s+it|great|alright|all\s+right|please|just|so|then)\b[,!.]?\s+)*"
+    r"(?:let\s+me\s+know|ask|name|tell|send|give|share|pick|choose|select|paste|say|type|enter|provide|confirm|"
+    r"upload|attach|reply|specify|point\s+me)\b",
+    re.IGNORECASE,
+)
+
+
+def _offer_waits_on_the_person(sentence: str) -> bool:
+    """An "and I'll ..." sentence that first asks the person for their next step."""
+    match = _AFTER_YOU_OFFER_RE.search(sentence)
+    return bool(match and _USER_IMPERATIVE_START_RE.search(sentence[: match.start()]))
 _WORK_PROMISE_SPLIT_RE = re.compile(r"((?<=[.!?:])\s+|\n+)")
 _UNBACKED_WORK_PROMISE_NOTE = "(Nothing ran on this turn: no tool was called.)"
 
@@ -1500,7 +1519,7 @@ def _is_trailing_work_promise(sentence: str) -> bool:
         _WORK_PROMISE_RE.search(text)
         and not text.rstrip(" \t*_)\"'”’").endswith("?")
         and not _CONDITIONAL_OFFER_RE.search(text)
-        and not _AFTER_YOU_OFFER_RE.search(text)
+        and not _offer_waits_on_the_person(text)
         and not _DEFERRED_PLAN_RE.search(text)
     )
 
