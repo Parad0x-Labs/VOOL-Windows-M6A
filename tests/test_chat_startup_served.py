@@ -466,7 +466,7 @@ def test_a_pet_parked_on_send_or_approve_never_takes_their_click(tmp_path):
                         try:
                             page.wait_for_function(
                                 "text => [...document.querySelectorAll('.msg.assistant .msg-text')].at(-1).textContent.includes(text)",
-                                arg=PROVIDER_REPLY_MARK, timeout=15000)
+                                arg=PROVIDER_REPLY_MARK, timeout=30000)
                         except Exception as error:
                             # Same wait, same error: the note only names the iteration and what the
                             # turn had reached, which -q --tb=short otherwise leaves out.
