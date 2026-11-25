@@ -112,6 +112,7 @@ _WALLET_CSS = """
 .vw-sheet-note{font-size:12px;margin:6px 0;color:#fbbf24}
 .vw-sheet-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
 .vw-review{margin:4px 0 8px}
+.vw-review + .vw-card-reject{margin:4px 0 8px 6px}
 .vw-review-line{font-size:13px;margin:4px 0;line-height:1.35}
 .vw-review-line.primary{font-size:14.5px;font-weight:600}
 .vw-review-line.muted{color:var(--muted,#9aa1af);font-size:12.5px}
@@ -1646,12 +1647,51 @@ function pilotCardFor(p){
   review.setAttribute('aria-label', 'review transfer details; opening the preview does not approve it');
   var result = el('div', 'vw-result');
   review.addEventListener('click', function(){ openSheet(p, controls, result, review); });
-  controls.appendChild(review); card.appendChild(controls); card.appendChild(result);
+  controls.appendChild(review);
+  if (lastStatus && lastStatus.card_reject === true) {
+    // Reject on the card itself (the status says when): the same /api/wallet/reject door the review sheet's
+    // "Cancel request" uses, with the same outcome text. It can only turn the request down; nothing here approves.
+    var reject = el('button', 'vw-btn vw-card-reject', WT('wallet.reject', 'Reject')); reject.type = 'button';
+    reject.setAttribute('aria-label', WT('wallet.reject_aria', 'reject the payment proposal'));
+    reject.addEventListener('click', function(){
+      if (sheetOpen && sheetOpen.proposalId === p.proposal_id) { sheetOpen.focus(); return; }  // the open review owns the decision
+      reject.disabled = true; review.disabled = true;
+      function giveBack(){ reject.disabled = false; review.disabled = false; }
+      cancelProposal(p, controls, result, function(){ if (!controls.parentNode) return; giveBack(); result.textContent = 'The cancel request did not complete.'; }, null, giveBack);
+    });
+    controls.appendChild(reject);
+  }
+  card.appendChild(controls); card.appendChild(result);
   // registering here (not only in placeCards) lets the Wallet panel open this same review sheet
   // for a proposal it just created, before the next poll places the transcript card
   pilotCards[p.proposal_id] = { controls: controls, result: result, resolving: false, opener: review };
   rendered[p.proposal_id] = true;
   return card;
+}
+// One way to turn a transfer request down, from the review sheet's "Cancel request" or the card's own Reject: the
+// reject door, then the card says what was true when it was cancelled. `before` runs once the door answers (the sheet
+// closes itself there); `failed` runs when the request did not complete; `refused` runs when the door answered but
+// did not end the request, so a caller can give its controls back.
+function cancelProposal(p, cardControls, cardResult, failed, before, refused){
+  return postJson('/api/wallet/reject', { proposal_id: p.proposal_id }).then(function(res){
+    if (before) before();
+    if (res.ok) refreshStatus();  // one authoritative read now, so the open Wallet panel shows the outcome without waiting for the poll
+    var data = res.data || {};
+    if (res.ok && (data.cancelled === true || data.transfer)) delete pilotCards[p.proposal_id];
+    if (res.ok && data.cancelled === true) {
+      cardControls.remove();
+      var t = data.transfer || null;
+      // the copy follows what was true when the request was cancelled: nothing signed, or signed and never sent
+      cardResult.textContent = (t && t.state !== 'cancelled') ? 'Cancel requested. Nothing will be sent.' : (t && t.state_label && data.reason !== 'rejected_before_claim' ? 'Cancelled. Nothing was sent.' : 'Cancelled. Nothing was signed or sent.');
+      if (t) { transferCards[p.proposal_id] = cardResult; cardResult.setAttribute('data-transfer-state', t.state || ''); markAsked(cardResult, statusAsked); }
+    } else if (res.ok && data.transfer) {
+      cardControls.remove(); renderTransfer(cardResult, data.transfer); transferCards[p.proposal_id] = cardResult;
+      cardResult.setAttribute('data-transfer-state', data.transfer.state || ''); markAsked(cardResult, statusAsked);
+    } else {
+      cardResult.textContent = (data.message || data.error) || 'The request could not be cancelled.';
+      if (refused) refused();
+    }
+  }).catch(function(){ failed(); });
 }
 function openSheet(p, cardControls, cardResult, opener){
   if (sheetOpen) { sheetOpen.focus(); return; }
@@ -1873,22 +1913,7 @@ function openSheet(p, cardControls, cardResult, opener){
   cancel.addEventListener('click', function(){
     decisionStarted = true; gate();
     cancel.disabled = true;
-    postJson('/api/wallet/reject', { proposal_id: p.proposal_id }).then(function(res){
-      close();
-      if (res.ok) refreshStatus();  // one authoritative read now, so the open Wallet panel shows the outcome without waiting for the poll
-      var data = res.data || {};
-      if (res.ok && (data.cancelled === true || data.transfer)) delete pilotCards[p.proposal_id];
-      if (res.ok && data.cancelled === true) {
-        cardControls.remove();
-        var t = data.transfer || null;
-        // the copy follows what was true when the request was cancelled: nothing signed, or signed and never sent
-        cardResult.textContent = (t && t.state !== 'cancelled') ? 'Cancel requested. Nothing will be sent.' : (t && t.state_label && data.reason !== 'rejected_before_claim' ? 'Cancelled. Nothing was sent.' : 'Cancelled. Nothing was signed or sent.');
-        if (t) { transferCards[p.proposal_id] = cardResult; cardResult.setAttribute('data-transfer-state', t.state || ''); markAsked(cardResult, statusAsked); }
-      } else if (res.ok && data.transfer) {
-        cardControls.remove(); renderTransfer(cardResult, data.transfer); transferCards[p.proposal_id] = cardResult;
-        cardResult.setAttribute('data-transfer-state', data.transfer.state || ''); markAsked(cardResult, statusAsked);
-      } else cardResult.textContent = (data.message || data.error) || 'The request could not be cancelled.';
-    }).catch(function(){ cancel.disabled = false; setState('The cancel request did not complete.', true); });
+    cancelProposal(p, cardControls, cardResult, function(){ cancel.disabled = false; setState('The cancel request did not complete.', true); }, close);
   });
   document.addEventListener('keydown', onKey, true);
   var timer = setInterval(gate, 1000);
