@@ -114,19 +114,29 @@ def test_on_windows_a_send_proposed_in_a_private_chat_is_never_linked(chain, mon
 @pytest.fixture
 def settlement_stub(monkeypatch):
     """apply_transition with its store calls stubbed, so each target state reaches the hook exactly as it does live."""
-    from contextlib import nullcontext
+    from contextlib import contextmanager
 
     from core.wallet import limits, settlement, transfers
 
     calls: list[tuple] = []
+    open_connections = [0]
+
+    @contextmanager
+    def connection():
+        open_connections[0] += 1
+        try:
+            yield None
+        finally:
+            open_connections[0] -= 1
     monkeypatch.setattr(transfers, "get_transfer_by_id", lambda pid: {"state": "pending", "tx_id": "tx-1"})
     monkeypatch.setattr(transfers, "transition", lambda conn, pid, state, **_kw: {"state": state, "tx_id": "tx-1"})
     monkeypatch.setattr(transfers, "update_columns", lambda *_a, **_kw: None)
-    monkeypatch.setattr(settlement, "connection", lambda: nullcontext(None))
+    monkeypatch.setattr(settlement, "connection", connection)
     monkeypatch.setattr(limits, "_begin_immediate", lambda _conn: None)
     monkeypatch.setattr(settlement, "resolve_a6", lambda *_a, **_kw: (True, "a6:applied"))
     monkeypatch.setattr(settlement, "_failed_evidence", lambda _row: "")
-    monkeypatch.setattr(updates, "settled", lambda pid, state, **kw: calls.append((pid, state, kw.get("tx_id"))) or True)
+    # the hook records whether a settlement connection (its commit, its lock) is still open when it runs
+    monkeypatch.setattr(updates, "settled", lambda pid, state, **kw: calls.append((pid, state, kw.get("tx_id"), open_connections[0])) or True)
     return settlement, calls
 
 
@@ -134,7 +144,7 @@ def settlement_stub(monkeypatch):
 def test_a_transfer_that_settles_tells_the_chat_hook(settlement_stub, state) -> None:
     settlement, calls = settlement_stub
     assert settlement.apply_transition("p1", state, "pending") is not None
-    assert calls == [("p1", state, "tx-1")]
+    assert calls == [("p1", state, "tx-1", 0)], "the line is written only after the settlement has committed"
 
 
 def test_a_transfer_the_owner_stopped_waiting_on_tells_the_chat_nothing(settlement_stub) -> None:
@@ -238,6 +248,27 @@ def test_the_links_file_keeps_only_the_newest_links(written, links_file, monkeyp
         assert updates.remember(f"p{index}", "chat-a")
     kept = json.loads(links_file.read_text())
     assert len(kept) == updates.MAX_LINKS and "p0" not in kept and f"p{updates.MAX_LINKS + 4}" in kept
+
+
+def _remember_many(prefix: str) -> None:
+    for index in range(25):
+        assert updates.remember(f"{prefix}{index}", f"chat-{prefix}")
+
+
+def test_two_processes_writing_links_at_once_lose_none(written, links_file) -> None:
+    import multiprocessing
+
+    context = multiprocessing.get_context("fork")  # the child keeps this row's links file and Windows switch
+    children = [context.Process(target=_remember_many, args=(f"w{n}-",)) for n in range(4)]
+    for child in children:
+        child.start()
+    _remember_many("parent-")
+    for child in children:
+        child.join(60)
+        assert child.exitcode == 0
+    kept = json.loads(links_file.read_text())
+    assert len(kept) == 125, len(kept)
+    assert not list(links_file.parent.glob("*.tmp")), "no writer leaves its temporary file behind"
 
 
 def test_off_windows_nothing_is_kept_or_written(written, links_file, monkeypatch) -> None:
