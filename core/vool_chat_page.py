@@ -15228,7 +15228,8 @@ _WINDOWS_FETCH_LANES_JS = r'''
     '/api/runtime/sessions', '/api/connections', '/api/chat/sessions', '/api/runtime/receipts',
     '/api/runtime/usage', '/api/windows/broker/status']);
   // A background read gets LANE_CAP_MS on the network, so a hung one gives its slot back.
-  const MAX_BACKGROUND = 2, SLOW_WAIT_MS = 1000, SLOW_REPLY_MS = 5000, LANE_CAP_MS = 10000;
+  // The page writes nothing to the browser console (tests/test_bug_report_chat_ui.py, requirement 9).
+  const MAX_BACKGROUND = 2, LANE_CAP_MS = 10000;
   const waiting = [];
   const queuedShare = new Map();   // url -> the answer of a read without a signal, while it waits
   let active = 0;
@@ -15243,32 +15244,18 @@ _WINDOWS_FETCH_LANES_JS = r'''
     } catch (e) {}
     return '';
   }
-  function pathOf(url) { try { return new URL(url, location.href).pathname; } catch (e) { return ''; } }
-  function timed(input, init, label) {
-    const started = Date.now();
-    return send(input, init).then((response) => {
-      const ms = Date.now() - started;
-      if (ms > SLOW_REPLY_MS) console.warn('[vool-lanes] slow reply on the network', label, ms + ' ms');
-      return response;
-    });
-  }
   function pump() {
     while (active < MAX_BACKGROUND && waiting.length) {
       const job = waiting.shift();
       if (queuedShare.get(job.key) === job.shared) queuedShare.delete(job.key);   // in flight: no new sharers
       active++;
-      const waited = Date.now() - job.queued;
-      if (waited > SLOW_WAIT_MS) console.warn('[vool-lanes] background read waited in the lane', pathOf(job.key), waited + ' ms');
       // The read's own controller, tied to the caller's signal, so the cap can end it.
       const controller = new AbortController();
       const onAbort = () => controller.abort();
       if (job.signal) job.signal.addEventListener('abort', onAbort, { once: true });
-      const cap = setTimeout(() => {
-        console.warn('[vool-lanes] background read gave its slot back after', LANE_CAP_MS + ' ms', pathOf(job.key));
-        controller.abort();
-      }, LANE_CAP_MS);
+      const cap = setTimeout(() => controller.abort(), LANE_CAP_MS);
       const init = Object.assign({}, job.init || {}, { signal: controller.signal });
-      timed(job.input, init, pathOf(job.key)).then(job.resolve, job.reject)
+      send(job.input, init).then(job.resolve, job.reject)
         .finally(() => {
           clearTimeout(cap);
           if (job.signal) job.signal.removeEventListener('abort', onAbort);
@@ -15282,7 +15269,7 @@ _WINDOWS_FETCH_LANES_JS = r'''
   }
   window.fetch = function (input, init) {
     const key = backgroundKey(input, init);
-    if (!key) return timed(input, init, pathOf(String((input && input.url) || input)));
+    if (!key) return send(input, init);
     const signal = (init && init.signal) || (input && input.signal) || null;
     if (!signal && queuedShare.has(key)) {
       // An identical read still waiting in the lane answers this one too (never one already in
@@ -15291,7 +15278,7 @@ _WINDOWS_FETCH_LANES_JS = r'''
     }
     let job;
     const base = new Promise((resolve, reject) => {
-      job = { key, input, init, signal, queued: Date.now(), resolve, reject };
+      job = { key, input, init, signal, resolve, reject };
     });
     job.shared = base;
     if (!signal) queuedShare.set(key, base);

@@ -102,7 +102,7 @@ _HUNG = r"""
   out.after_cap = sent.filter((u) => u.endsWith('/api/runtime/usage')).length;
   pending.filter((p) => p.url.endsWith('/api/runtime/usage')).forEach((p) => p.done());
   out.after_answered = await after.then((r) => r.ok);
-  out.cap_warned = warnings.some((w) => w.includes('gave its slot back'));
+  out.console_writes = warnings.length;
   console.log(JSON.stringify(out));
 })();
 """
@@ -142,7 +142,7 @@ def test_a_hung_background_read_gives_its_slot_back() -> None:
     assert out["before_cap"] == 0
     assert out["hung"] == ["gave the slot back"] * 2
     assert out["after_cap"] == 1 and out["after_answered"] is True
-    assert out["cap_warned"] is True
+    assert out["console_writes"] == 0   # the page writes nothing to the console (test_bug_report_chat_ui)
 
 
 def test_an_aborted_waiting_read_leaves_the_lane_and_never_reaches_the_server() -> None:
