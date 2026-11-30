@@ -45,7 +45,23 @@ def test_build_and_bootstrap_paths_cannot_select_vulnerable_setuptools():
     for filename in (
         "installer/install_vool.sh",
         "installer/install_vool.bat",
-        "installer/bundle/build_bundle.ps1",
     ):
         source = (ROOT / filename).read_text()
         assert '"setuptools>=84.1.0"' in source, filename
+    # Windows: the bundle build bootstraps setuptools from its hash-pinned build requirements file, and that
+    # pin may not fall below the patched release.
+    build = (ROOT / "installer/bundle/build_bundle.ps1").read_text()
+    assert '"setuptools>=84.1.0"' in build or (
+        'Join-Path $PSScriptRoot "requirements-windows-build.txt"' in build
+        and "--require-hashes --only-binary=:all: --no-deps `\n    -r $BuildRequirements" in build
+    ), "installer/bundle/build_bundle.ps1"
+    pins = [
+        Requirement(line.split("\\")[0].strip())
+        for line in (ROOT / "installer/bundle/requirements-windows-build.txt").read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith(("#", "--hash"))
+    ]
+    setuptools_pins = [pin for pin in pins if pin.name == "setuptools"]
+    assert len(setuptools_pins) == 1, setuptools_pins
+    (pin,) = setuptools_pins
+    assert [spec.operator for spec in pin.specifier] == ["=="], pin
+    assert Version(next(iter(pin.specifier)).version) >= Version("84.1.0"), pin
