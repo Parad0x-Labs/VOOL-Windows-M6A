@@ -135,7 +135,7 @@ Type: files; Name: "{app}\.vool_updating.lock"
 var
   VoolInstallFound: Boolean;
 
-{ True only when {app} already holds a VOOL install made by this installer: the bundle manifest with its
+{ True only when the app folder already holds a VOOL install made by this installer: the bundle manifest with its
   schema, the supervisor, the bundled interpreter and the app source, the markers the runtime and the
   signed updater use (core/runtime_paths.py _is_installed_windows_bundle, core/updater/windows.py). Any
   marker missing means the folder is not ours, so [InstallDelete] removes nothing from it. }
