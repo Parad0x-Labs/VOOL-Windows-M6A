@@ -114,6 +114,17 @@ def settings_catalog_words() -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
+#: Windows (0.7.5): the chat page's idle refresh also pulls how a payment proposed in that chat ended, one line per
+#: payment (core/wallet/payment_reply_updates.py); the Mac page is unchanged.
+PAYMENT_UPDATE_WORDS: tuple[tuple[str, str], ...] = (
+    ("&event_kind=reminder_delivery,paid_ai_answer');",
+     "&event_kind=reminder_delivery,paid_ai_answer,wallet_payment_update');"),
+    ("      : (m.artifact && m.artifact.kind === 'paid_ai_answer' && m.artifact.proposal_id ? 'paid:' + String(m.artifact.proposal_id) : '');",
+     "      : (m.artifact && m.artifact.kind === 'paid_ai_answer' && m.artifact.proposal_id ? 'paid:' + String(m.artifact.proposal_id)\n"
+     "        : (m.artifact && m.artifact.kind === 'wallet_payment_update' && m.artifact.proposal_id ? 'payment:' + String(m.artifact.proposal_id) : ''));"),
+)
+
+
 def as_the_mac_page(page: str, host: str = "win32") -> str:
     """``page``, served on ``host`` (a sys.platform value), with that host's texts above put back to their Mac text:
     every text on Windows, only the card on any other host that is not a Mac."""
@@ -122,6 +133,20 @@ def as_the_mac_page(page: str, host: str = "win32") -> str:
         pairs += (*FILE_ACTION_WORDS, *((mac, windows) for mac, windows, _drawn in WALLET_WORDS + CONTACTS_WORDS))
         pairs += (FILTER_HINT_WORDS, *settings_catalog_words())
         pairs += SHORTCUT_WORDS
+    if host == "win32":
+        page = _without_windows_page_lanes(page)
+        pairs += PAYMENT_UPDATE_WORDS
     for mac_text, windows_text in pairs:
         page = page.replace(windows_text, mac_text)
+    return page
+
+
+def _without_windows_page_lanes(page: str) -> str:
+    """``page`` with the Windows chat page's fetch lanes and brake slash script and its one pre-read guard (the
+    Windows page-lanes fix, core.vool_chat_page._windows_page_lanes) put back to the Mac page, each exactly once."""
+    from core import vool_chat_page as chat
+
+    page = page.replace(chat._WINDOWS_FETCH_LANES_JS + chat._WINDOWS_BRAKE_SLASH_JS, "", 1)
+    for mac, windows in chat._WINDOWS_PAGE_LANES:
+        page = page.replace(windows, mac, 1)
     return page
