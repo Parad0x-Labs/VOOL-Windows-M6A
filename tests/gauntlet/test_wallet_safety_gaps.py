@@ -95,7 +95,13 @@ def test_http_stopx402_freezes_both_stores_without_invoking_model(isolated_home)
     body = json.loads(resp.body)
     # Ollama-shaped chat payload: the brake's text lands in message.content.
     text = json.dumps(body).lower()
-    assert "frozen" in text or "stopped" in text
+    from core import windows_write_gate
+
+    if windows_write_gate.active():
+        # Windows names the brake as the wallet freeze that /unfreeze lifts (core/vool_agent_brake.py).
+        assert "the wallet freeze is on" in text and "/unfreeze" in text
+    else:
+        assert "frozen" in text or "stopped" in text
 
     # The canonical freeze the wallet lifecycle consults is on...
     assert limits.is_frozen() is True

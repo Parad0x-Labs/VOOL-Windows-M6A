@@ -221,7 +221,13 @@ def test_wallet_safety_warning_is_not_flagged() -> None:
 def test_stopx402_question_is_grounded_not_generic_x402() -> None:
     out = web0_null_project_response("What does /stopx402 do? Do not execute it.")
     assert out is not None
-    assert "freezes" in out["response"].lower()
+    from core import windows_write_gate
+
+    if windows_write_gate.active():
+        # Windows names the brake as the wallet freeze that /unfreeze lifts (core/web0_project_grounding.py).
+        assert "turns on the wallet freeze" in out["response"].lower() and "/unfreeze" in out["response"]
+    else:
+        assert "freezes" in out["response"].lower()
     assert out["intent"] == "vool_stopx402_control"
 
 
