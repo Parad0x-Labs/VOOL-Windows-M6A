@@ -311,11 +311,22 @@ def _remember_many(prefix: str) -> None:
         assert updates.remember(f"{prefix}{index}", f"chat-{prefix}")
 
 
+def _remember_many_in_child(links_path: str, prefix: str) -> None:
+    """A spawned child (Windows has no fork): it takes this row's links file and Windows switch, then writes."""
+    from pathlib import Path
+
+    path = Path(links_path)
+    updates._path = lambda: path
+    updates._private = lambda _sid: False
+    gate._IS_WINDOWS = True
+    _remember_many(prefix)
+
+
 def test_two_processes_writing_links_at_once_lose_none(written, links_file) -> None:
     import multiprocessing
 
-    context = multiprocessing.get_context("fork")  # the child keeps this row's links file and Windows switch
-    children = [context.Process(target=_remember_many, args=(f"w{n}-",)) for n in range(4)]
+    context = multiprocessing.get_context("spawn")  # every OS has spawn; the child is handed this row's links file
+    children = [context.Process(target=_remember_many_in_child, args=(str(links_file), f"w{n}-")) for n in range(4)]
     for child in children:
         child.start()
     _remember_many("parent-")
