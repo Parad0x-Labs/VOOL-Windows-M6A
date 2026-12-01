@@ -66,6 +66,9 @@ KEPT = (
     "The patch adds two lines. Applying the patch needs the file path.",
     "Paste the file and I will apply the diff.",
     "I applied nothing yet; tell me the file and I will do it.",
+    # Chief of Staff: a gerund that is the subject of a statement is no claim of work under way
+    "Editing the file by hand is safer.",
+    "Creating the backup took 2 minutes.",
 )
 
 
