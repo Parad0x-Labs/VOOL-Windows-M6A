@@ -15232,8 +15232,13 @@ _WINDOWS_FETCH_LANES_JS = r'''
   // must still arrive and paint, as it did before the lane. It runs one at a time and uncapped: a
   // later read (after a turn, a rename, a reconnect) waits in the lane until the one out answers,
   // identical waiting reads share one request, and so the list never holds more than one slot.
+  // A chat's answer proofs (/api/chat/proof, one per saved answer, all asked for as the chat opens)
+  // share the lane too, one at a time and capped, so a slow server cannot let them take the
+  // connections the chat's history and Send need. A proof for a chat the person has left is dropped.
   // The page writes nothing to the browser console (tests/test_bug_report_chat_ui.py, requirement 9).
   const MAX_BACKGROUND = 2, LANE_CAP_MS = 10000;
+  const PROOF = '/api/chat/proof';
+  let proofOut = null, shownChat = null;
   const ONE_AT_A_TIME = new Set(['/api/chat/sessions']);
   const waiting = [];
   const queuedShare = new Map();   // url -> the answer of a read without a signal, while it waits
@@ -15245,16 +15250,33 @@ _WINDOWS_FETCH_LANES_JS = r'''
       const url = new URL(typeof input === 'string' ? input : String((input && input.url) || input), location.href);
       if (url.origin !== location.origin) return '';
       const path = url.pathname.replace(/\/+$/, '');
-      if (BACKGROUND.has(path) || (path === '/api/chat/history' && url.searchParams.has('event_kind'))) return url.href;
+      if (BACKGROUND.has(path) || path === PROOF || (path === '/api/chat/history' && url.searchParams.has('event_kind'))) return url.href;
     } catch (e) {}
     return '';
   }
   function oneAtATime(key) {
     try { return ONE_AT_A_TIME.has(new URL(key).pathname.replace(/\/+$/, '')); } catch (e) { return false; }
   }
+  function proofChat(key) {
+    try { const url = new URL(key); return url.pathname.replace(/\/+$/, '') === PROOF ? (url.searchParams.get('session') || '') : null; } catch (e) { return null; }
+  }
+  function leftChat(job) { return job.proofChat !== null && shownChat !== null && job.proofChat !== shownChat; }
+  // Called by the page each time the chat on screen changes: proofs for any other chat leave the lane.
+  window.__voolLaneShowChat = function (chatId) {
+    shownChat = String(chatId || '');
+    for (let i = waiting.length - 1; i >= 0; i--) {
+      const job = waiting[i];
+      if (!leftChat(job)) continue;
+      waiting.splice(i, 1);
+      if (queuedShare.get(job.key) === job.shared) queuedShare.delete(job.key);
+      job.reject(abortError());
+    }
+    if (proofOut && leftChat(proofOut)) proofOut.controller.abort();
+    pump();
+  };
   function pump() {
     while (active < MAX_BACKGROUND) {
-      const at = waiting.findIndex((queued) => !(listOut && queued.listRead));
+      const at = waiting.findIndex((queued) => !(listOut && queued.listRead) && !(proofOut && queued.proofChat !== null));
       if (at < 0) break;
       const job = waiting.splice(at, 1)[0];
       if (queuedShare.get(job.key) === job.shared) queuedShare.delete(job.key);   // in flight: no new sharers
@@ -15264,12 +15286,15 @@ _WINDOWS_FETCH_LANES_JS = r'''
       const onAbort = () => controller.abort();
       if (job.signal) job.signal.addEventListener('abort', onAbort, { once: true });
       if (job.listRead) listOut = true;
+      job.controller = controller;
+      if (job.proofChat !== null) proofOut = job;
       const cap = job.listRead ? 0 : setTimeout(() => controller.abort(), LANE_CAP_MS);
       const init = Object.assign({}, job.init || {}, { signal: controller.signal });
       send(job.input, init).then(job.resolve, job.reject)
         .finally(() => {
           clearTimeout(cap);
           if (job.listRead) listOut = false;
+          if (proofOut === job) proofOut = null;
           if (job.signal) job.signal.removeEventListener('abort', onAbort);
           active--;
           pump();
@@ -15290,9 +15315,10 @@ _WINDOWS_FETCH_LANES_JS = r'''
     }
     let job;
     const base = new Promise((resolve, reject) => {
-      job = { key, input, init, signal, resolve, reject, listRead: oneAtATime(key) };
+      job = { key, input, init, signal, resolve, reject, listRead: oneAtATime(key), proofChat: proofChat(key) };
     });
     job.shared = base;
+    if (leftChat(job)) return Promise.reject(abortError());   // a proof for a chat no longer on screen
     if (!signal) queuedShare.set(key, base);
     if (signal) {
       if (signal.aborted) return Promise.reject(abortError());
@@ -15313,6 +15339,9 @@ _WINDOWS_BRAKE_SLASH_JS = (
     "function voolBrakeSlash(text) { return VOOL_BRAKE_SLASH_RE.test(String(text || '')); }\n"
 )
 _WINDOWS_PAGE_LANES = (
+    ("  displayedChat = String(chatId || '');\n  view = chatState(displayedChat);\n",
+     "  displayedChat = String(chatId || '');\n  view = chatState(displayedChat);\n"
+     "  if (typeof window.__voolLaneShowChat === 'function') window.__voolLaneShowChat(displayedChat);\n"),
     ("    let sendRequiresPaidAck = false;\n    try {\n      const selJ = await fetchJsonWithin('/api/cloud/model?session_id='",
      "    let sendRequiresPaidAck = false;\n    if (!voolBrakeSlash(lastUser.content || '')) try {\n"
      "      const selJ = await fetchJsonWithin('/api/cloud/model?session_id='"),
