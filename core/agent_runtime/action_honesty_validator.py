@@ -1485,7 +1485,16 @@ _WORK_PROMISE_RE = re.compile(
     r"dig\s+(?:up|into)|track\s+down|"
     # 0.7.5 (claim 12 RCA, Bug Hunting): work promised for later in the turn's own words ("I'll handle your
     # Documents backup tonight") is the same unbacked promise
-    r"handle|take\s+care\s+of|back\s+up|set\s+up|schedule|start)\b"
+    r"handle|take\s+care\s+of|back\s+up|set\s+up|schedule|start|"
+    # 0.7.5 acceptance (Steve R10, C23): a change to the person's files promised in the turn's own words ("Let me
+    # apply the diff", "Let me do that") is the same unbacked promise
+    r"apply|patch|edit|make\s+(?:that|the|those|these)\s+changes?)\b"
+    r"|\blet\s+me\s+(?:(?:now|just|quickly)\s+)*do\s+(?:that|it|this)\b"
+    # ... and so is a sentence that opens by saying the change is under way ("Applying the diff to ... exactly as
+    # given."), unless the gerund is the subject of a statement about it ("Applying the patch needs the file path.")
+    r"|(?:^|(?<=[.!?]\s))[\W_]*(?:applying|patching|editing|writing|updating|deleting|removing|moving|renaming|creating|"
+    r"installing|running|executing|saving)\s+(?:the|that|this|your|those|these)\b"
+    r"(?![^.!?]*\b(?:needs?|requires?|is|are|was|were|would|will|can|could|means|takes|works|fails|should|must)\b)"
     r"|\bone\s+moment\s+while\s+i\b"
     r"|\bgive\s+me\s+a\s+(?:moment|sec(?:ond)?|minute)\b",
     re.IGNORECASE,
