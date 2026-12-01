@@ -2927,6 +2927,93 @@ def _address_typed_this_turn(address: Any, context: dict[str, Any] | None) -> bo
     return bool(re.search(pattern, text, re.IGNORECASE if fold else 0))
 
 
+_TYPED_WALLET_ADDRESS_RE = re.compile(r"(?<![0-9A-Za-z])(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})(?![0-9A-Za-z])")
+_FENCED_BLOCK_RE = re.compile(r"(?:```|~~~).*?(?:```|~~~|\Z)", re.DOTALL)
+_NAME_SPACING_RE = re.compile(r"[\s()<>\[\]{}\"',;:]+")
+
+
+def _own_typed_words(context: dict[str, Any] | None) -> str | None:
+    """The person's own words in this turn's message: `turn_request.user_text` (core.turn_contract.TurnRequest, built
+    once per turn by `from_ingress` from that turn's input only; no earlier turn, fetched page or tool output is ever in
+    it), from the owner's own local session only, with quoted lines ("> ...") and fenced blocks taken out. None for a
+    remote or other-device turn and for a call with no message to read."""
+    from core.turn_contract import PRINCIPAL_OWNER_LOCAL
+
+    request = (context or {}).get("turn_request")
+    principal = request.get("trust_principal") if isinstance(request, dict) else getattr(request, "trust_principal", None)
+    text = _turn_user_text(context)
+    if text is None or principal != PRINCIPAL_OWNER_LOCAL:
+        return None
+    text = _FENCED_BLOCK_RE.sub("\n", text)
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
+
+
+def _typed_address_for_named_recipient(destination: Any, context: dict[str, Any] | None) -> tuple[str, str, bool]:
+    """Windows (0.7.5 C21, Steve final4 on 28c2f5d9): (the one whole wallet address the person typed this turn, the name
+    the destination gives beside it, whether that address is saved for a contact the name matches) when the destination
+    carries that address beside a name; ("", "", False) otherwise and off Windows.
+
+    With two contacts sharing a name, "send 0.01 SOL to Testy <full address>" reached the resolver as one name ("Testy
+    <address>"), which matched no single contact, so the address the person typed was never used. An address typed
+    whole in the person's own words (_own_typed_words) beside a name is used only when it is a saved wallet address of a
+    contact that name matches (display name or alias, the resolver's own name match). A name beside an address it does
+    not hold is the conflict the which-one hold exists for (and the address-poisoning shape), so the caller asks instead
+    (Security Architect, C21 review). A part of an address is not a whole token. Two typed addresses decide nothing, and
+    a destination that is only a name is left to the resolver and the which-one hold."""
+    from core import windows_write_gate
+    from core.wallet import transfers
+
+    nothing = ("", "", False)
+    value = str(destination or "").strip()
+    if not windows_write_gate.active() or not value or transfers.destination_family(value):
+        return nothing
+    text = _own_typed_words(context)
+    if text is None:
+        return nothing
+    typed: dict[str, str] = {}
+    for match in _TYPED_WALLET_ADDRESS_RE.finditer(text):
+        token = match.group(0)
+        if transfers.destination_family(token):
+            typed.setdefault(_recipient_value(token), token)
+    if len(typed) != 1:
+        return nothing
+    folded, address = next(iter(typed.items()))
+    carried = [m for m in _TYPED_WALLET_ADDRESS_RE.finditer(value) if _recipient_value(m.group(0)) == folded]
+    if not carried:
+        return nothing
+    name = _NAME_SPACING_RE.sub(" ", value[:carried[0].start()] + " " + value[carried[0].end():]).strip()
+    if not name:
+        return nothing
+    from core.contacts import names, store
+    from core.contacts.endpoints import KIND_WALLET
+
+    try:
+        contacts = store.active_contacts()
+    except Exception:
+        return address, name, False
+    saved = any(
+        names.match_tier(name, display_name=contact["display_name"], aliases=contact["aliases"])
+        and any(e.get("kind") == KIND_WALLET and _recipient_value(e.get("canonical") or e.get("value")) == folded
+                for e in contact["endpoints"])
+        for contact in contacts
+    )
+    return address, name, saved
+
+
+def _remember_typed_address_question(address: str, message: str, context: dict[str, Any] | None) -> None:
+    """Hold, for the rest of this turn, a typed address VOOL just asked about, so the model cannot answer the question
+    itself by passing that address alone (the typed-address pass in wallet.propose would otherwise let it through)."""
+    key = _recipient_question_key(context)
+    if not key:
+        return
+    now = time.monotonic()
+    with _RECIPIENT_QUESTIONS_LOCK:
+        _until, held = _RECIPIENT_QUESTIONS.get(key, (0.0, {}))
+        merged = dict(held)
+        merged.setdefault(f"typed-mismatch:{_recipient_value(address)}", message)
+        _RECIPIENT_QUESTIONS[key] = (now + _RECIPIENT_QUESTION_TTL_SECONDS, merged)
+
+
 def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: dict[str, Any] | None) -> RuntimeExecutionResult:
     """The model-facing wallet surface: status, propose, simulate, payment_status.
 
@@ -2992,6 +3079,22 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
                     details={"observation": _tool_observation(intent=intent, tool_surface="wallet", ok=True, status="recipient_ambiguous")},
                 )
 
+            typed_address, typed_name, typed_saved = _typed_address_for_named_recipient(args.get("destination"), context)
+            if typed_address and not typed_saved:
+                question = (f"The address you typed, {typed_address}, is not saved for {typed_name}, so I won't guess "
+                            f"which one you mean.")
+                _remember_typed_address_question(typed_address, question, context)
+                return RuntimeExecutionResult(
+                    handled=True, ok=True, status="recipient_ambiguous",
+                    response_text=(f"{question} Nothing was proposed, signed or sent. To pay that address, send it again "
+                                   f"without a name; to pay a saved contact, name only them."),
+                    details={"observation": _tool_observation(intent=intent, tool_surface="wallet", ok=True, status="recipient_ambiguous")},
+                )
+            if typed_address:
+                args = {**args, "destination": typed_address}
+            asked = _held_recipient_question({f"typed-mismatch:{_recipient_value(args.get('destination'))}"}, context)
+            if asked:
+                return _still_asked(asked)
             typed_by_person = _address_typed_this_turn(args.get("destination"), context)
             asked = "" if typed_by_person else _asked_recipient_question(str(args.get("destination") or ""), context)
             if asked:
