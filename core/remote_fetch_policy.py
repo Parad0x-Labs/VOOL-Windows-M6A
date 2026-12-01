@@ -816,6 +816,8 @@ def _open_enforced(
             f"{budget_refusal.detail}"
         )
     note_remote_fetch_attempt(url)
+    if context is None:
+        context = _windows_fetch_tls_context()
     effect.begin_attempt()
     try:
         if pinned_addresses is not None:
@@ -831,7 +833,8 @@ def _open_enforced(
         elif no_proxy:
             # Keyed credential traffic (verification): an ambient proxy env var must never
             # sit between the key and the pinned host. Same lifecycle, proxy-free transport.
-            response = _no_proxy_opener().open(request, timeout=timeout)
+            opener = _no_proxy_opener() if context is None else _no_proxy_opener(context=context)
+            response = opener.open(request, timeout=timeout)
         elif context is None:   # keep the no-context call shape byte-identical for existing callers/stubs
             response = urllib.request.urlopen(request, timeout=timeout)
         else:
@@ -892,15 +895,68 @@ def _no_redirect_opener(*, no_proxy: bool = False, pinned_addresses: tuple[str, 
 _NO_PROXY_OPENER: Any = None
 
 
-def _no_proxy_opener() -> Any:
+def _no_proxy_opener(*, context: Any = None) -> Any:
     """A lazily built opener with an EMPTY ProxyHandler — it consults neither proxy env vars
-    nor system proxy config. Used only for keyed credential verification requests."""
+    nor system proxy config. Used only for keyed credential verification requests. With a TLS
+    ``context`` (the Windows fetch context) a fresh opener carries it; the cached one never does."""
     global _NO_PROXY_OPENER
-    if _NO_PROXY_OPENER is None:
-        import urllib.request
+    import urllib.request
 
+    if context is not None:
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
+    if _NO_PROXY_OPENER is None:
         _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     return _NO_PROXY_OPENER
+
+
+_WINDOWS_FETCH_TLS_CONTEXT: Any = None
+_WINDOWS_FETCH_TLS_LOCK = threading.Lock()
+
+
+def _windows_fetch_tls_context() -> Any:
+    """The TLS context every fetch through this door uses on Windows, or None elsewhere.
+
+    Python's default context on Windows trusts only the roots Windows has ALREADY cached in its
+    certificate stores. Windows fills that cache on demand, when a Windows program first builds a
+    chain to a root it ships but has not stored yet; OpenSSL never asks it to. So on an ordinary PC
+    a public site whose root is not cached yet (R21: example.com, chaining to "SSL.com TLS ECC
+    Root CA 2022") failed every read with CERTIFICATE_VERIFY_FAILED while Edge opened it.
+
+    This is the updater's `_release_tls_context` applied to the one outbound door: the Windows
+    stores as before, plus the CA bundle shipped with the runtime (certifi). Verification stays on
+    (CERT_REQUIRED, hostname checked); a root either source trusts is accepted. When certifi cannot
+    be loaded the answer is None and the door keeps Python's default context, exactly as before.
+    Built once per process; off Windows (the Windows rule's seam) it is always None, so the
+    door's call shape there is unchanged.
+    """
+
+    global _WINDOWS_FETCH_TLS_CONTEXT
+    from core import windows_write_gate
+
+    if not windows_write_gate.active():
+        return None
+    if _WINDOWS_FETCH_TLS_CONTEXT is not None:
+        return _WINDOWS_FETCH_TLS_CONTEXT
+    with _WINDOWS_FETCH_TLS_LOCK:
+        if _WINDOWS_FETCH_TLS_CONTEXT is None:
+            try:
+                import ssl
+
+                import certifi
+
+                context = ssl.create_default_context()
+                context.load_verify_locations(cafile=certifi.where())
+            except Exception:
+                return None
+            _WINDOWS_FETCH_TLS_CONTEXT = context
+    return _WINDOWS_FETCH_TLS_CONTEXT
+
+
+def reset_windows_fetch_tls_context_for_test() -> None:
+    """Drop the per-process Windows fetch context so a test can build it again."""
+
+    global _WINDOWS_FETCH_TLS_CONTEXT
+    _WINDOWS_FETCH_TLS_CONTEXT = None
 
 
 def open_remote_url(
