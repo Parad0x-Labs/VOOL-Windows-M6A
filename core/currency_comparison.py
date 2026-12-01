@@ -152,6 +152,24 @@ _AMOUNT_RE = re.compile(
     rf"(?P<prefix>{_SYMBOL_ALT})?\s*(?P<number>{_NUMBER})\s*(?P<suffix>{_SYMBOL_ALT}|{_WORD_ALT})?",
     re.IGNORECASE,
 )
+#: Windows (0.7.5 C14, Steve): the same amounts, with the space before the number read only after a symbol. In
+#: `_AMOUNT_RE` the optional prefix lets `\s*` start at every space of a run, run to its end, find no digit and back
+#: off one space at a time, so a message with a run of 50,000 spaces took about 29 s per scan (eight scans in one turn,
+#: with the API's other requests waiting on it). Here a match with no symbol starts at its digit, so a run of spaces is
+#: crossed once. The amount, its symbol or unit and the flattened text it was written as are the same.
+_AMOUNT_RE_WINDOWS = re.compile(
+    rf"(?:(?P<prefix>{_SYMBOL_ALT})\s*)?(?P<number>{_NUMBER})\s*(?P<suffix>{_SYMBOL_ALT}|{_WORD_ALT})?",
+    re.IGNORECASE,
+)
+
+
+def _amount_re() -> re.Pattern[str]:
+    try:
+        from core import windows_write_gate
+
+        return _AMOUNT_RE_WINDOWS if windows_write_gate.active() else _AMOUNT_RE
+    except Exception:
+        return _AMOUNT_RE
 
 #: "1 USD = 6.9 DKK", "USD/DKK = 6.9", "1 USD to 6.9 DKK". A rate the user typed, in the two forms
 #: people actually type it. Nothing here produces a number; it only reads one back out.
@@ -337,7 +355,7 @@ def scan_amounts(
     raw = str(text or "")
     excluded = tuple(exclude)
     found: list[ComparedCurrency] = []
-    for match in _AMOUNT_RE.finditer(raw):
+    for match in _amount_re().finditer(raw):
         literal = (match.group("prefix") or match.group("suffix") or "").strip()
         if not literal:
             continue
