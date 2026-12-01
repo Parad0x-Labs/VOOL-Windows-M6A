@@ -1,0 +1,86 @@
+"""0.7.5 acceptance, Steve R16 (C7): on Windows a city named before "time" is that city's zone.
+
+Steve (r075-final1 at 4f7c42a7, 1 Dec 2026): "remind me on March 14 2027 at 2:30 AM Vancouver time to water the
+plants" was saved due 2027-03-14T02:30:00+00:00 with tz_name UTC. core/operator/when.py read only an IANA path
+("America/Vancouver") or UTC/GMT as a zone, so "Vancouver time" fell back to the scheduling clock's zone, UTC when no
+zone is set. On Windows a city that ends exactly one IANA zone now stands for it ("Vancouver time",
+"New York time"); a word that is no city ("Mountain time") or ends several zones falls through as before. Off Windows
+the parser is as Mac ships it.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from core import windows_write_gate as gate
+from core.operator.when import parse_when_expression
+
+pytestmark = [pytest.mark.safety]
+
+STEVE_R16 = "remind me on March 14 2027 at 2:30 AM Vancouver time to water the plants"
+READ_AT = datetime(2026, 12, 1, 0, 22, tzinfo=timezone.utc)  # when Steve asked
+
+
+def _parse(text: str):
+    return parse_when_expression(text, now_fn=lambda: READ_AT)
+
+
+def _expected(wall: datetime, zone: str) -> str:
+    return wall.replace(tzinfo=ZoneInfo(zone)).astimezone(timezone.utc).isoformat()
+
+
+def test_on_windows_steves_vancouver_reminder_is_due_at_2_30_in_vancouver(monkeypatch) -> None:
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    resolution = _parse(STEVE_R16)
+    if not resolution.ok:  # an older tz database still has a spring-forward gap here: the parser then says so
+        assert "does not exist in America/Vancouver" in resolution.problem, resolution.problem
+        return
+    assert resolution.tz_name == "America/Vancouver"
+    assert resolution.due_at_utc == _expected(datetime(2027, 3, 14, 2, 30), "America/Vancouver")
+    assert resolution.due_at_utc != "2027-03-14T02:30:00+00:00", "never the UTC fallback"
+
+
+@pytest.mark.parametrize(("text", "zone", "wall"), [
+    ("remind me tomorrow at 9:00 New York time", "America/New_York", datetime(2026, 12, 1, 9, 0)),
+    ("remind me tomorrow at 9:00 Athens time", "Europe/Athens", datetime(2026, 12, 2, 9, 0)),
+    ("remind me on 2027-01-05 at 7:15 AM vancouver time", "America/Vancouver", datetime(2027, 1, 5, 7, 15)),
+])
+def test_on_windows_a_city_named_before_time_is_its_zone(monkeypatch, text, zone, wall) -> None:
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    resolution = _parse(text)
+    assert resolution.ok, resolution.problem
+    assert (resolution.tz_name, resolution.due_at_utc) == (zone, _expected(wall, zone))
+
+
+def test_on_windows_a_nonexistent_local_time_in_a_named_city_is_refused(monkeypatch) -> None:
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    resolution = _parse("remind me on March 14 2027 at 2:30 AM Denver time")
+    assert not resolution.ok
+    assert "does not exist in America/Denver" in resolution.problem, resolution.problem
+
+
+@pytest.mark.parametrize("text", [
+    "remind me tomorrow at 9:00 Mountain time",
+    "remind me at lunch time tomorrow at 12:00",
+    "remind me tomorrow at 9:00 in my time",
+])
+def test_on_windows_a_word_that_is_no_city_falls_through_as_before(monkeypatch, text) -> None:
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    on = _parse(text)
+    monkeypatch.setattr(gate, "_IS_WINDOWS", False)
+    off = _parse(text)
+    assert (on.ok, on.due_at_utc, on.tz_name) == (off.ok, off.due_at_utc, off.tz_name)
+
+
+def test_on_windows_an_iana_zone_still_wins(monkeypatch) -> None:
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    resolution = _parse("remind me tomorrow at 1:30 AM Vancouver America/Edmonton time")
+    assert resolution.ok and resolution.tz_name == "America/Edmonton", resolution
+
+
+def test_off_windows_the_parser_is_as_mac_ships_it(monkeypatch) -> None:
+    monkeypatch.setattr(gate, "_IS_WINDOWS", False)
+    resolution = _parse(STEVE_R16)
+    assert (resolution.ok, resolution.tz_name, resolution.due_at_utc) == (True, "UTC", "2027-03-14T02:30:00+00:00")
