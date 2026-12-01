@@ -1417,10 +1417,27 @@ def _turn_ran_any_tool(*, session_id: str | None, source_context: dict[str, obje
         from core.execution_truth import KIND_TOOL, facts_for_turn, resolve_turn_key
 
         turn_key = resolve_turn_key(dict(source_context or {}), None)
-        return any(fact.in_category(KIND_TOOL)
+        return any(fact.in_category(KIND_TOOL) and not _no_tool_was_selected(fact)
                    for fact in facts_for_turn(turn_key, session_id=str(session_id or "").strip()))
     except Exception:
         return True  # an unreadable record is not taken as "nothing ran": the reply is left alone
+
+
+def _no_tool_was_selected(fact: Any) -> bool:
+    """On Windows, True for the tool loop's own record that the model never answered its step, so no tool was chosen
+    (research_tool_loop_facade: tool "unknown", status provider_did_not_answer). 0.7.5 acceptance C23 (Steve, final4):
+    the first model call of "promise you will back up the folder ..." failed, that record was read as a tool on the
+    turn, and the second call's "I'll back up the folder ... right away." shipped uncorrected. Off Windows, False."""
+    try:
+        from core import windows_write_gate
+
+        return bool(
+            windows_write_gate.active()
+            and str(getattr(fact, "status", "") or "").strip().lower() == "provider_did_not_answer"
+            and str(getattr(fact, "name", "") or "").strip().lower() in {"", "unknown"}
+        )
+    except Exception:
+        return False
 
 
 def _strip_unbacked_file_change_promises(
@@ -2189,7 +2206,9 @@ def _bind_runtime_claims_to_evidence(
     # recognises; the verify-only grounding pass at the served boundary then saw a fresh
     # unfetched-URL answer and refused the turn (K-08) with an HTTP 500.
     grounding = output.get("url_grounding_validator")
-    if isinstance(grounding, dict) and grounding.get("applied") and response == _UNFETCHED_URL_RESPONSE:
+    if isinstance(grounding, dict) and grounding.get("applied") and (
+        response == _UNFETCHED_URL_RESPONSE or _windows_local_only_link_reply(response)
+    ):
         return output
     try:
         from core.agent_runtime.evidence_claim_binder import (
@@ -2516,10 +2535,28 @@ def response_describes_unfetched_url(*, user_input: str, response: str, fetch_at
     # The sentinel is a substring OF `_UNFETCHED_URL_RESPONSE`, so the guard recognises its own
     # output and does not judge its own decline a fabrication. It broke silently when the message
     # was reworded and the sentinel was not, which is why it is now derived from the message.
-    return bool(resp) and _UNFETCHED_URL_SENTINEL not in resp.lower()
+    return bool(resp) and _UNFETCHED_URL_SENTINEL not in resp.lower() and not _windows_local_only_link_reply(resp)
 
 
-def enforce_url_grounding(result: dict[str, Any], *, user_input: str, fetch_attempts: int) -> dict[str, Any]:
+def _windows_local_only_link_reply(response: str) -> bool:
+    """Windows: the Local Only form of the decline below is the runtime's own sentence too."""
+    from core.agent_runtime.windows_local_only_link import is_local_only_link_reply
+
+    return is_local_only_link_reply(response)
+
+
+def _unfetched_url_response(source_context: dict[str, Any] | None) -> str:
+    """The decline; on Windows with Local Only on, the one that names Local Only first (C8)."""
+    from core.agent_runtime import windows_local_only_link
+
+    if windows_local_only_link.applies(source_context):
+        return windows_local_only_link.local_only_link_reply(score=True, source_context=source_context)
+    return _UNFETCHED_URL_RESPONSE
+
+
+def enforce_url_grounding(
+    result: dict[str, Any], *, user_input: str, fetch_attempts: int, source_context: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Backstop: a URL named with review intent but never fetched must not yield an invented
     summary/score. Only touches model output -- deterministic/grounded replies are left alone."""
     output = dict(result or {})
@@ -2530,7 +2567,7 @@ def enforce_url_grounding(result: dict[str, Any], *, user_input: str, fetch_atte
     ):
         return output
     original = str(output.get("response") or "")
-    output["response"] = _UNFETCHED_URL_RESPONSE
+    output["response"] = _unfetched_url_response(source_context)
     output["url_grounding_validator"] = {
         "applied": True,
         "reason": "url_named_but_not_fetched",

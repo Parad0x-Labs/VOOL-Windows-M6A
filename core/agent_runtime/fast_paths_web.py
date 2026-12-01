@@ -188,6 +188,63 @@ def _failure_text(status: str, *, reason: str, url: str) -> str:
     return f"I could not fetch `{url}`: {reason or status}."
 
 
+def _windows_refusal_text(status: str, *, url: str) -> str:
+    """Windows: plain words for refusals whose tool text names internals. '' for any other status."""
+    if status in {"disabled", "disabled_by_policy"}:
+        # Web access is off: the tool gate's refusal ("Web fetch is disabled by runtime web policy.") or the
+        # tool's own. Worded without "I did not open": the claim binder reads that as a denial of the recorded attempt.
+        return (
+            f"Web access is switched off on this runtime, so VOOL leaves `{url}` unread. "
+            "That is a policy setting, not a problem with the page."
+        )
+    if status == "runtime_origin_refused":
+        return (
+            f"`{url}` is VOOL's own service on this computer. VOOL refuses to read its own service as a web page, "
+            "so nothing was sent to it."
+        )
+    if status == "private_target_refused":
+        return (
+            f"`{url}` is on this computer or its local network. From another device VOOL only opens public web "
+            "addresses, so it refused this one before sending anything."
+        )
+    return ""
+
+
+# Windows: the reason a fetch failed, from a fixed set. The raw cause is an exception string, and some carry
+# bytes the server sent (http.client.BadStatusLine holds the server's status line), so it never reaches the
+# reply: it only picks one of these. Checked in order; the first match wins.
+_WINDOWS_FETCH_REASONS = (
+    (("timed out", "timeout"), "the address didn't answer in time"),
+    (("refused",), "nothing at that address accepted the connection"),
+    (("getaddrinfo", "name or service", "nodename", "name resolution", "11001", "no address"),
+     "that name couldn't be found"),
+    (("unreachable", "no route"), "that address can't be reached from this computer"),
+    (("certificate", "ssl", "tls"), "the secure connection couldn't be checked"),
+    (("reset", "remotedisconnected", "closed", "eof", "aborted"), "the connection closed before the page arrived"),
+)
+_WINDOWS_FIXED_TEXT_STATUSES = frozenset({"captcha", "login_wall"})
+
+
+def _windows_failure_text(status: str, *, observation: dict[str, Any], url: str) -> str:
+    """Windows: the whole reply for a failed or refused link read, built only from fixed words, the typed URL and
+    an HTTP status number."""
+    refusal = _windows_refusal_text(status, url=url)
+    if refusal:
+        return refusal
+    if status in _WINDOWS_FIXED_TEXT_STATUSES:
+        return _failure_text(status, reason="", url=url)
+    if status == "missing_dependency":
+        return "I cannot fetch web pages on this runtime."
+    code = observation.get("http_status")
+    if isinstance(code, int) and not isinstance(code, bool) and 100 <= code <= 599:
+        return f"I could not fetch `{url}`: the server answered HTTP {code}."
+    cause = str(observation.get("error") or "").lower()
+    for needles, phrase in _WINDOWS_FETCH_REASONS:
+        if any(needle in cause for needle in needles):
+            return f"I could not fetch `{url}`: {phrase}."
+    return f"I could not fetch `{url}`: the page didn't load."
+
+
 def maybe_handle_url_read(
     agent: Any,
     user_input: str,
@@ -203,7 +260,7 @@ def maybe_handle_url_read(
         return off
     request = url_read_request(user_input)
     if request is None:
-        return None
+        return _windows_local_only_link_question(agent, user_input, session_id=session_id, source_context=source_context)
 
     from core.agent_runtime.fast_paths_machine import _machine_tool_fast_path_result
     from core.runtime_execution_tools import execute_runtime_tool
@@ -228,7 +285,35 @@ def maybe_handle_url_read(
         or str(getattr(execution, "response_text", "") or "")
     ).strip()
     body = _render(execution, url=url) if ok else _failure_text(status, reason=reason, url=url)
-    return _machine_tool_fast_path_result(
+    local_only_reply = False
+    if not ok and status in {"disabled", "disabled_by_policy"}:
+        # Windows: with Local Only on, the fetch was refused because of Local Only (its contract is
+        # unsupported and the outbound door refuses it), so the reply names Local Only first (C8).
+        from core.agent_runtime import windows_local_only_link
+
+        if windows_local_only_link.applies(source_context):
+            body = windows_local_only_link.local_only_link_reply(url, source_context=source_context)
+            local_only_reply = True
+    # Windows: a link read that failed or was refused ships its own reason. Steve, 0.7.5 final4 (28c2f5d9), C12:
+    # "research what is on http://127.0.0.1:11435/healthz" (VOOL's own port, refused by the own-service check)
+    # and "read the web page http://192.168.1.1/" both ended on "I can't publish an answer to this: it needed
+    # current information ...". A fetch that opened no socket counts no attempt, so the URL backstop replaced
+    # the reason with "You linked a URL and I did not open it on this turn", and the grounding gate then refused
+    # even that. The failure text is runtime code saying why there is no page, not an answer about the page,
+    # so it is marked as a runtime notice and kept, in fixed words only (see _WINDOWS_FETCH_REASONS). C8's Local
+    # Only reply above is kept as it is, and marked too. What is fetched or refused is unchanged: the owner's
+    # typed local link still opens, as on Mac (Jesse, 1 Dec). Off Windows the result is built exactly as before.
+    from core import posix_tools
+
+    windows_failure = posix_tools.active() and not ok and status not in {"pending_approval", "cancelled"}
+    if windows_failure:
+        if not local_only_reply:
+            body = _windows_failure_text(status, observation=observation, url=url)
+        if isinstance(source_context, dict):
+            source_context["runtime_notice_not_an_answer"] = True
+    if ok:
+        _record_fetched_page_on_windows(source_context, url=url, details=details, rendered=body)
+    result = _machine_tool_fast_path_result(
         agent,
         user_input=user_input,
         session_id=session_id,
@@ -237,6 +322,104 @@ def maybe_handle_url_read(
         execution=execution,
         reason="web_fetch_fast_path" if ok else "web_fetch_fast_path_failed",
         response_text=body,
+    )
+    if windows_failure:
+        result.update(deterministic=True, success=False, task_outcome="failed")
+    return _declare_runtime_rendered_on_windows(result)
+
+
+def _record_fetched_page_on_windows(
+    source_context: dict[str, Any] | None,
+    *,
+    url: str,
+    details: dict[str, Any],
+    rendered: str,
+) -> None:
+    """On Windows, give this turn's grounding record the page this lane fetched, as its own typed observation.
+
+    0.7.5 acceptance C11 (Steve, final4): the fetch ran, but `execute_runtime_tool` is called directly here, so
+    nothing wrote it to `core.execution_records` or to an observation channel, and the publication gate judged the
+    reply against an empty turn: "The retrieval for this turn returned no usable rows". The row is exactly what the
+    reply shows (the rendered fetch, which is the page text under a one-line header), sourced to the final URL, and the
+    same row is the authorship record's runtime support. Only a
+    successful fetch is recorded; `record_typed_observations` keeps its own success filter. Off Windows, nothing."""
+    try:
+        from core import windows_write_gate
+
+        if not windows_write_gate.active():
+            return
+        text = str(rendered or "").strip()
+        if not text:
+            return
+        from core.grounding_lifecycle import record_typed_observations
+
+        final_url = str(details.get("final_url") or url).strip()
+        domain = ""
+        try:
+            from urllib.parse import urlsplit
+
+            domain = urlsplit(final_url).hostname or ""
+        except Exception:
+            domain = ""
+        row = {
+            "summary": text,
+            "result_url": final_url,
+            "origin_domain": domain,
+            "source_type": "tool_receipt",
+            "intent": "web.fetch",
+            "ok": True,
+        }
+        record_typed_observations(source_context, entries=[dict(row)])
+        # The authorship record reads its own support rows, not the grounding record's, so a model call served
+        # earlier in the turn (classification) would otherwise leave the reply judged as resting on that model alone.
+        from core.final_answer_authorship import record_runtime_support
+
+        record_runtime_support(source_context, support_rows=[dict(row)])
+    except Exception:
+        return
+
+
+def _declare_runtime_rendered_on_windows(result: Any) -> Any:
+    """On Windows, say in the lane's own typed field that runtime code wrote this reply from the fetch.
+
+    0.7.5 acceptance C11 (Steve, final4): "read the web page <url> and tell me what it says" reached this lane and
+    fetched the page, but a model call made earlier in the turn (classification, not the answer) was served, so the
+    grounding seal (core.grounding_lifecycle.seal_turn_grounding) counted the turn as model-written and the gate
+    withheld the page as an answer "nothing retrieved supports". The tool loop declares the same thing with this field
+    when a tool's result is the answer; this lane's reply is the rendered fetch, or the fetch's own failure, and no
+    model wrote any of it. Off Windows the result is as Mac ships it."""
+    try:
+        from core import windows_write_gate
+
+        if isinstance(result, dict) and windows_write_gate.active():
+            result["runtime_rendered_final"] = True
+    except Exception:
+        pass
+    return result
+
+
+def _windows_local_only_link_question(
+    agent: Any, user_input: str, *, session_id: str, source_context: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Windows, Local Only on: a pasted link asked about with no read verb is answered naming Local Only (C8).
+
+    Local Only keeps the page closed, so the model would answer from what it already knows with no word about
+    why the link stayed shut. None off Windows, with Local Only off, or when the message asks nothing about a link.
+    """
+    from core.agent_runtime import windows_local_only_link
+
+    if not windows_local_only_link.applies(source_context):
+        return None
+    url = windows_local_only_link.link_question_url(user_input)
+    if url is None:
+        return None
+    return agent._fast_path_result(
+        session_id=session_id,
+        user_input=user_input,
+        response=windows_local_only_link.local_only_link_reply(url, source_context=source_context),
+        confidence=0.97,
+        source_context=source_context,
+        reason="windows_local_only_link_question",
     )
 
 
