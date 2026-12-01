@@ -8221,11 +8221,20 @@ def _dispatch_post_inner(
                     ),
                     runtime,
                 )
-        history = _augment_history_from_session_log(
-            client_history,
-            session_id=session_id,
-            user_text=user_text,
-        )
+        from core import generated_files as _generated_files
+
+        if _brake and _generated_files.host_is_windows():
+            # Windows: the brake is answered by the grounded lane below from the command alone, so
+            # it never reads the transcript. That read parses the whole conversation log under the
+            # one lock every chat history read also takes, and after a run of chat switches the
+            # brake waited behind all of them (Steve, 0.7.5 C17: /freeze took 21.9 s on the server).
+            history = list(client_history)
+        else:
+            history = _augment_history_from_session_log(
+                client_history,
+                session_id=session_id,
+                user_text=user_text,
+            )
         # The browser re-sends every earlier message as typed. A PIN, card number or password in
         # one is masked here, after the chat id is derived, so no later lane, prompt or record of
         # this turn carries it; the current message still reaches secret intake as typed.
