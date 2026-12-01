@@ -15235,8 +15235,15 @@ _WINDOWS_FETCH_LANES_JS = r'''
   // A chat's answer proofs (/api/chat/proof, one per saved answer, all asked for as the chat opens)
   // share the lane too, one at a time and capped, so a slow server cannot let them take the
   // connections the chat's history and Send need. A proof for a chat the person has left is dropped.
+  // Opening a chat also reads its history, pins, queue and model selection straight out (never in
+  // the lane). If the person moves on before they answer, those reads are ended: the page drops
+  // their answers anyway, and on a slow server they would hold the connections Send and the brake
+  // need (Steve, 0.7.5 C17: /freeze took 25 s after 29 chat switches).
   // The page writes nothing to the browser console (tests/test_bug_report_chat_ui.py, requirement 9).
   const MAX_BACKGROUND = 2, LANE_CAP_MS = 10000;
+  const CHAT_OPEN_READS = { '/api/chat/history': 'session', '/api/chat/pins': 'session',
+    '/api/chat/queue': 'session', '/api/cloud/model': 'session_id' };
+  const openReads = new Set();   // {chat, controller} for chat-opening reads still out
   const PROOF = '/api/chat/proof';
   let proofOut = null, shownChat = null;
   const ONE_AT_A_TIME = new Set(['/api/chat/sessions']);
@@ -15261,9 +15268,24 @@ _WINDOWS_FETCH_LANES_JS = r'''
     try { const url = new URL(key); return url.pathname.replace(/\/+$/, '') === PROOF ? (url.searchParams.get('session') || '') : null; } catch (e) { return null; }
   }
   function leftChat(job) { return job.proofChat !== null && shownChat !== null && job.proofChat !== shownChat; }
-  // Called by the page each time the chat on screen changes: proofs for any other chat leave the lane.
+  // The chat a chat-opening read belongs to, or null for any other request.
+  function openReadChat(input, init) {
+    try {
+      const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      if (method !== 'GET') return null;
+      const url = new URL(typeof input === 'string' ? input : String((input && input.url) || input), location.href);
+      if (url.origin !== location.origin) return null;
+      const path = url.pathname.replace(/\/+$/, '');
+      const param = Object.prototype.hasOwnProperty.call(CHAT_OPEN_READS, path) ? CHAT_OPEN_READS[path] : '';
+      if (!param || url.searchParams.has('event_kind')) return null;
+      return url.searchParams.get(param) || '';
+    } catch (e) { return null; }
+  }
+  // Called by the page each time the chat on screen changes: proofs for any other chat leave the lane,
+  // and the chat-opening reads of a chat the person has left are ended.
   window.__voolLaneShowChat = function (chatId) {
     shownChat = String(chatId || '');
+    openReads.forEach((read) => { if (read.chat !== shownChat) read.controller.abort(); });
     for (let i = waiting.length - 1; i >= 0; i--) {
       const job = waiting[i];
       if (!leftChat(job)) continue;
@@ -15306,7 +15328,17 @@ _WINDOWS_FETCH_LANES_JS = r'''
   }
   window.fetch = function (input, init) {
     const key = backgroundKey(input, init);
-    if (!key) return send(input, init);
+    if (!key) {
+      // A chat-opening read for the chat on screen, with no signal of its own, can be ended when
+      // the person moves on; every other request goes out exactly as asked.
+      const chat = openReadChat(input, init);
+      if (chat === null || shownChat === null || chat !== shownChat
+          || (init && init.signal) || (input && input.signal)) return send(input, init);
+      const read = { chat, controller: new AbortController() };
+      openReads.add(read);
+      return send(input, Object.assign({}, init || {}, { signal: read.controller.signal }))
+        .finally(() => { openReads.delete(read); });
+    }
     const signal = (init && init.signal) || (input && input.signal) || null;
     if (!signal && queuedShare.has(key)) {
       // An identical read still waiting in the lane answers this one too (never one already in
