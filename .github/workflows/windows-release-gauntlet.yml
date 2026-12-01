@@ -1,8 +1,11 @@
 name: Windows Release Gauntlet
 
+# A push or PR run replaces the older push or PR run on its branch. A manual dispatch has its own
+# group and is never cancelled (VOOL CI method, 1 Dec 2026): a later dispatch waits behind it, and a
+# push cannot cancel it because the two never share a group.
 concurrency:
-  group: windows-release-gauntlet-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  group: windows-release-gauntlet-${{ github.head_ref || github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 on:
   pull_request:

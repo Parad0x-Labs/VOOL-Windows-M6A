@@ -22,10 +22,12 @@ on:
         options: ["1", "0"]
         default: "1"
 
-# A newer dispatch replaces the run still queued or in flight: only the latest port head matters.
+# A full run is started on a frozen head and runs to the end (VOOL CI method, 1 Dec 2026): a newer
+# dispatch on the same branch and mode waits behind it instead of cancelling it. GitHub keeps one
+# waiting run per group, so a third dispatch replaces the waiting one, never the run in flight.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}-utf8-${{ inputs.utf8_mode || '1' }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read

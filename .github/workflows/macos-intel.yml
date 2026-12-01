@@ -34,11 +34,12 @@ on:
       - '.github/workflows/macos-intel.yml'
     types: [opened, synchronize, reopened, ready_for_review]
 
-# Keyed on the branch (head_ref for a PR event, ref otherwise): a newer push or a dispatch on
-# the same branch cancels the older run still queued or in flight.
+# Keyed on the branch (head_ref for a PR event, ref otherwise): a newer PR run on the same branch
+# cancels the older PR run still queued or in flight. A manual dispatch has its own group and is
+# never cancelled (VOOL CI method, 1 Dec 2026): a later dispatch waits behind it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 permissions:
   contents: read
