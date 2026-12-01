@@ -208,6 +208,47 @@ _PROOFS = r"""
 })();
 """
 
+_LEFT_CHAT_READS = r"""
+(async () => {
+  const out = {};
+  const open = (u) => pending.some((p) => p.url === u);
+  const settle = (p) => p.then(() => 'answered', () => 'ended');
+  window.__voolLaneShowChat('a');
+  // Opening chat a on a slow server: its history, pins, queue and model selection hang.
+  const reads = ['/api/chat/history?session=a', '/api/chat/pins?session=a', '/api/chat/queue?session=a&mine=t1',
+    '/api/cloud/model?session_id=a'];
+  const readsA = reads.map((u) => fetch(u));
+  // Reads the switch must leave alone: another chat's queue (a background pump), a read with its
+  // own signal (a turn's pre-read), and the lane's own background reads.
+  const other = fetch('/api/chat/queue?session=z');
+  const own = new AbortController();
+  const preRead = fetch('/api/cloud/model?session_id=a', { signal: own.signal });
+  const ledger = fetch('/api/chat/history?session=a&event_kind=reminder_delivery');
+  await tick();
+  out.out_before = reads.slice(0, 3).filter(open).length + pending.filter((p) => p.url === reads[3]).length;
+  // The person moves to chat b: chat a's opening reads end and give their connections back.
+  window.__voolLaneShowChat('b');
+  out.reads_a = await Promise.all(readsA.map(settle));
+  out.still_open_a = reads.slice(0, 3).filter(open).length;   // the model selection read is counted below
+  out.other_open = open('/api/chat/queue?session=z');
+  out.pre_read_open = pending.filter((p) => p.url === '/api/cloud/model?session_id=a').length;
+  out.ledger_open = open('/api/chat/history?session=a&event_kind=reminder_delivery');
+  // Chat b's own reads stay out when the page shows b again (a re-render of the same chat).
+  const historyB = fetch('/api/chat/history?session=b');
+  await tick();
+  window.__voolLaneShowChat('b');
+  out.b_open = open('/api/chat/history?session=b');
+  // The brake goes straight out.
+  const freeze = fetch('/api/chat', { method: 'POST', body: '{"message":"/freeze"}' });
+  await tick();
+  out.freeze_sent = sent.filter((u) => u === '/api/chat').length;
+  pending.slice().forEach((p) => p.done());
+  out.later = await Promise.all([other, preRead, ledger, historyB, freeze].map(settle));
+  out.console_writes = warnings.length;
+  console.log(JSON.stringify(out));
+})();
+"""
+
 
 def _run(scenario: str = _MAIN, *, cap_ms: int | None = None) -> dict:
     node = shutil.which("node")
@@ -297,6 +338,102 @@ def test_a_windows_page_tells_the_lane_which_chat_is_on_screen(monkeypatch) -> N
     assert start < served.index(hook) < served.index("return view;", start)
     monkeypatch.setattr(generated_files, "host_is_windows", lambda: False)
     assert "__voolLaneShowChat" not in page._host_chat_template()
+
+
+def test_a_left_chats_opening_reads_end_when_the_person_moves_on() -> None:
+    """Steve, 0.7.5 C17 (1 Dec): /freeze took 25 s after 29 chat switches. Each switch read the
+    chat's history, pins, queue and model selection straight out and never ended them, so on a
+    slow server they stacked ahead of Send and the brake. Leaving a chat now ends its own."""
+    out = _run(_LEFT_CHAT_READS)
+    assert out["out_before"] == 5   # the four opening reads, plus the pre-read with its own signal
+    assert out["reads_a"] == ["ended"] * 4 and out["still_open_a"] == 0
+    # only the pre-read is left of the two model selection reads; the opening one ended
+    assert out["other_open"] is True and out["pre_read_open"] == 1 and out["ledger_open"] is True
+    assert out["b_open"] is True and out["freeze_sent"] == 1
+    assert out["later"] == ["answered"] * 5
+    assert out["console_writes"] == 0
+
+
+_PAGE_SWITCH = r"""
+const A = 'openclaw:' + 'a'.repeat(20), B = 'openclaw:' + 'b'.repeat(20);
+const held = [];
+const ended = [];
+const sentUrls = [];
+const opening = /\/api\/(chat\/(history|pins|queue)|cloud\/model)\?/;
+const reply = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+// In a browser the page's fetch IS window.fetch; this harness keeps a separate window object, so
+// the global follows window's, and the lane's wrapper is what the page calls.
+Object.defineProperty(globalThis, 'fetch', { get() { return window.fetch; }, set(v) { window.fetch = v; }, configurable: true });
+window.fetch = (input, init) => {
+  const url = String(input);
+  sentUrls.push(url);
+  // Chat a's opening reads hang, as on a slow server, until told to answer or ended by a signal.
+  if (opening.test(url) && url.includes(encodeURIComponent(A)) && !url.includes('event_kind')) {
+    return new Promise((resolve, reject) => {
+      const entry = { url, answer: () => { held.splice(held.indexOf(entry), 1); resolve(reply(url.includes('/history') ? { messages: [
+        { role: 'user', content: 'question in a' }, { role: 'assistant', content: 'answer in a' }] } : {})); } };
+      held.push(entry);
+      if (init && init.signal) init.signal.addEventListener('abort', () => {
+        ended.push(url); held.splice(held.indexOf(entry), 1);
+        reject(new DOMException('The operation was aborted.', 'AbortError'));
+      });
+    });
+  }
+  if (url.includes('/api/chat/history?session=' + encodeURIComponent(B)) && !url.includes('event_kind')) {
+    return Promise.resolve(reply({ messages: [{ role: 'user', content: 'question in b' }, { role: 'assistant', content: 'answer in b' }] }));
+  }
+  return Promise.resolve(reply({ ok: true, sessions: [], messages: [], queue: [], pins: [], projects: [], events: [] }));
+};
+"""
+
+_PAGE_SWITCH_DRIVE = r"""
+_st(async () => {
+  const marks = { loadFailed: 0, toasts: 0, consoleWrites: 0 };
+  showLoadFailed = ((orig) => function (id) { marks.loadFailed++; return orig(id); })(showLoadFailed);
+  toast = ((orig) => function (t, a) { marks.toasts++; return orig(t, a); })(toast);
+  for (const k of ['log', 'warn', 'error', 'info']) { const o = console[k]; console[k] = (...x) => { if (k !== 'log') marks.consoleWrites++; return o(...x); }; }
+  const settle = () => new Promise((r) => _st(r, 50));
+  // Open chat a on a slow server, then move to chat b before a answers.
+  const openA = openSession(A);
+  await settle();
+  const heldBefore = held.length;
+  await openSession(B);
+  await openA;
+  await settle();
+  const b = { shown: displayedChat === B, history: chatState(B).history.map((m) => m.content) };
+  const aAfterSwitch = { held: held.length, ended: ended.length, history: chatState(A).history.length };
+  const aSentAfterSwitch = sentUrls.filter((u) => u.startsWith('/api/chat/history?session=' + encodeURIComponent(A)) && !u.includes('event_kind')).length;
+  // Back to chat a: its reads go out again, and this time the server answers each one.
+  let reopened = false;
+  const reopenA = openSession(A).then(() => { reopened = true; });
+  for (let i = 0; i < 40 && !reopened; i++) { await settle(); held.slice().forEach((h) => h.answer()); }
+  await reopenA;
+  await settle();
+  out({ heldBefore, b, aAfterSwitch, aSentAfterSwitch, a: { shown: displayedChat === A, history: chatState(A).history.map((m) => m.content) }, marks });
+  __report(); process.exit(0);
+}, 300);
+"""
+
+
+def test_a_quick_switch_away_and_back_paints_each_chat_clean(monkeypatch) -> None:
+    """Release Lead and Chief of Staff (1 Dec, C17): an opening read ended by a switch must leave
+    nothing behind on the chat now on screen: no "Couldn't load" text, no toast, no console line,
+    and a switch back to the left chat reads it again and paints it."""
+    from core import generated_files
+    from tests.chat_page_js_harness import DOM, run_node, script_blocks
+
+    monkeypatch.setattr(generated_files, "host_is_windows", lambda: True)
+    main = max(script_blocks(page._host_chat_template()), key=len)
+    assert "voolFetchLanes" in main
+    out = run_node(DOM + _PAGE_SWITCH + main + _PAGE_SWITCH_DRIVE)
+    assert out["errors"] == []
+    assert out["heldBefore"] >= 1                       # chat a's opening reads were out
+    assert out["b"] == {"shown": True, "history": ["question in b", "answer in b"]}
+    assert out["aAfterSwitch"]["held"] == 0 and out["aAfterSwitch"]["ended"] >= 1
+    assert out["aAfterSwitch"]["history"] == 0           # nothing from chat a was painted into b
+    assert out["aSentAfterSwitch"] <= 1                  # the old open sent no further history read for a
+    assert out["a"] == {"shown": True, "history": ["question in a", "answer in a"]}
+    assert out["marks"] == {"loadFailed": 0, "toasts": 0, "consoleWrites": 0}
 
 
 def test_an_aborted_waiting_read_leaves_the_lane_and_never_reaches_the_server() -> None:
