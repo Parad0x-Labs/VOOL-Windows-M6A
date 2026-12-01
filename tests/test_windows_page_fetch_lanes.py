@@ -93,7 +93,7 @@ _HUNG = r"""
   const out = {};
   // Two reads that never answer hold both slots; at the cap (shortened here) they give the slots
   // back, and the read waiting behind them goes out.
-  const hung = [fetch('/api/chat/sessions'), fetch('/api/runtime/sessions?summary=1')];
+  const hung = [fetch('/api/connections?probe=0'), fetch('/api/runtime/sessions?summary=1')];
   const after = fetch('/api/runtime/usage');
   await tick();
   out.before_cap = sent.filter((u) => u.endsWith('/api/runtime/usage')).length;
@@ -102,6 +102,64 @@ _HUNG = r"""
   out.after_cap = sent.filter((u) => u.endsWith('/api/runtime/usage')).length;
   pending.filter((p) => p.url.endsWith('/api/runtime/usage')).forEach((p) => p.done());
   out.after_answered = await after.then((r) => r.ok);
+  out.console_writes = warnings.length;
+  console.log(JSON.stringify(out));
+})();
+"""
+
+_SLOW_SIDEBAR = r"""
+(async () => {
+  const out = {};
+  // The sidebar's one chat-list read at start answers long after the cap (shortened here); a
+  // capped read beside it still gives its slot back, and the lane keeps moving on the other slot.
+  const sessions = fetch('/api/chat/sessions');
+  const hung = fetch('/api/runtime/version');
+  const after = fetch('/api/runtime/usage');
+  await tick();
+  out.hung = await hung.then(() => 'answered', () => 'gave the slot back');
+  await tick();
+  out.usage_sent = sent.filter((u) => u.endsWith('/api/runtime/usage')).length;
+  pending.filter((p) => p.url.endsWith('/api/runtime/usage')).forEach((p) => p.done());
+  out.usage_answered = await after.then((r) => r.ok);
+  await new Promise((r) => setTimeout(r, 150));   // three caps
+  out.sessions_still_open = pending.some((p) => p.url.endsWith('/api/chat/sessions'));
+  pending.filter((p) => p.url.endsWith('/api/chat/sessions')).forEach((p) => p.done());
+  const body = await sessions.then((r) => r.json(), (e) => ({ failed: e.name || String(e) }));
+  out.sessions_answered = body.url ? body.url.endsWith('/api/chat/sessions') : body;
+  out.sessions_sent = sent.filter((u) => u.endsWith('/api/chat/sessions')).length;
+  out.console_writes = warnings.length;
+  console.log(JSON.stringify(out));
+})();
+"""
+
+_LIST_ONE_AT_A_TIME = r"""
+(async () => {
+  const out = {};
+  // The first chat-list read hangs; three more sidebar reloads (a finished turn, a rename, a
+  // reconnect) come back to back. They never take the second slot, other reads keep going out,
+  // and once the first answers one fresh read answers all three.
+  const first = fetch('/api/chat/sessions');
+  await tick();
+  const later = [fetch('/api/chat/sessions'), fetch('/api/chat/sessions'), fetch('/api/chat/sessions')];
+  await tick();
+  out.list_sent_while_first_out = sent.filter((u) => u.endsWith('/api/chat/sessions')).length;
+  out.in_flight_while_first_out = inFlight;
+  const others = [fetch('/api/runtime/receipts?session=a'), fetch('/api/runtime/usage'), fetch('/api/update/status')];
+  for (let i = 0; i < 3; i++) {
+    await tick();
+    pending.filter((p) => !p.url.endsWith('/api/chat/sessions')).forEach((p) => p.done());
+    await tick();
+  }
+  out.others_answered = (await Promise.all(others.map((p) => p.then((r) => r.ok)))).every(Boolean);
+  out.peak = peak;
+  await new Promise((r) => setTimeout(r, 150));   // three caps
+  out.first_still_open = pending.some((p) => p.url.endsWith('/api/chat/sessions'));
+  pending.filter((p) => p.url.endsWith('/api/chat/sessions')).forEach((p) => p.done());
+  out.first_answered = await first.then((r) => r.ok);
+  await tick(); await tick();
+  out.list_sent_after_first = sent.filter((u) => u.endsWith('/api/chat/sessions')).length;
+  pending.filter((p) => p.url.endsWith('/api/chat/sessions')).forEach((p) => p.done());
+  out.later_answered = (await Promise.all(later.map((p) => p.then((r) => r.json())))).map((b) => b.url.endsWith('/api/chat/sessions'));
   out.console_writes = warnings.length;
   console.log(JSON.stringify(out));
 })();
@@ -143,6 +201,29 @@ def test_a_hung_background_read_gives_its_slot_back() -> None:
     assert out["hung"] == ["gave the slot back"] * 2
     assert out["after_cap"] == 1 and out["after_answered"] is True
     assert out["console_writes"] == 0   # the page writes nothing to the console (test_bug_report_chat_ui)
+
+
+def test_a_slow_sidebar_chat_list_read_is_never_cut_by_the_cap() -> None:
+    """VM upgrade 0.7.3 to 0.7.5 (1 Dec): the sidebar reads the chat list once at start; cut at the
+    cap, it stayed blank. The read now waits for its answer, and the cap still frees other slots."""
+    out = _run(_SLOW_SIDEBAR, cap_ms=50)
+    assert out["hung"] == "gave the slot back"
+    assert out["sessions_still_open"] is True
+    assert out["usage_sent"] == 1 and out["usage_answered"] is True
+    assert out["sessions_answered"] is True and out["sessions_sent"] == 1
+    assert out["console_writes"] == 0
+
+
+def test_chat_list_reads_go_one_at_a_time_and_never_take_the_second_slot() -> None:
+    """Code Integration (1 Dec): the sidebar reloads after every finished turn, rename and reconnect,
+    so reads of the list can stack; with one hung, the others wait for it and share one fresh read."""
+    out = _run(_LIST_ONE_AT_A_TIME, cap_ms=50)
+    assert out["list_sent_while_first_out"] == 1 and out["in_flight_while_first_out"] == 1
+    assert out["others_answered"] is True and out["peak"] <= 2
+    assert out["first_still_open"] is True and out["first_answered"] is True
+    assert out["list_sent_after_first"] == 2
+    assert out["later_answered"] == [True] * 3
+    assert out["console_writes"] == 0
 
 
 def test_an_aborted_waiting_read_leaves_the_lane_and_never_reaches_the_server() -> None:
