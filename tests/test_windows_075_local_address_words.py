@@ -161,6 +161,29 @@ def test_a_failure_is_told_in_fixed_words_never_the_servers(served_env, web_on, 
     assert "7741" not in text
 
 
+def test_with_local_only_on_the_reply_is_c8s_local_only_words_and_is_kept(served_env, web_on, dead_door, monkeypatch):
+    # C8 and C12 both answer a refused read with web access shut; with Local Only on, C8's words win, and the
+    # C12 mark keeps them through the backstop and the grounding gate.
+    from core import policy_engine, windows_write_gate
+    from core.agent_runtime import windows_local_only_link as link
+    from core.agent_runtime.fast_paths_web import maybe_handle_url_read
+
+    _windows(monkeypatch, True)
+    monkeypatch.setattr(windows_write_gate, "_IS_WINDOWS", True)
+    monkeypatch.setattr(policy_engine, "local_only_mode", lambda: True)
+    url = "http://192.168.1.1/"
+    ask = f"read the web page {url} and tell me what it says"
+    text = _ask(ask)
+    assert text == link.local_only_link_reply(url), text
+    assert "Web access is switched off" not in text
+    context = {"surface": "api", "_http_ingress": True, "_owner_local": True}
+    result = maybe_handle_url_read(_Agent(), ask, session_id="s", source_context=context)
+    assert result["response"] == link.local_only_link_reply(url, source_context=context)
+    assert result["deterministic"] is True and result["success"] is False and result["task_outcome"] == "failed"
+    assert context["runtime_notice_not_an_answer"] is True
+    assert dead_door == []
+
+
 # ---- the same strictness: what opens and what doesn't is unchanged -------------------------------------------
 
 
