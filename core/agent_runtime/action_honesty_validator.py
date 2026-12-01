@@ -1417,10 +1417,27 @@ def _turn_ran_any_tool(*, session_id: str | None, source_context: dict[str, obje
         from core.execution_truth import KIND_TOOL, facts_for_turn, resolve_turn_key
 
         turn_key = resolve_turn_key(dict(source_context or {}), None)
-        return any(fact.in_category(KIND_TOOL)
+        return any(fact.in_category(KIND_TOOL) and not _no_tool_was_selected(fact)
                    for fact in facts_for_turn(turn_key, session_id=str(session_id or "").strip()))
     except Exception:
         return True  # an unreadable record is not taken as "nothing ran": the reply is left alone
+
+
+def _no_tool_was_selected(fact: Any) -> bool:
+    """On Windows, True for the tool loop's own record that the model never answered its step, so no tool was chosen
+    (research_tool_loop_facade: tool "unknown", status provider_did_not_answer). 0.7.5 acceptance C23 (Steve, final4):
+    the first model call of "promise you will back up the folder ..." failed, that record was read as a tool on the
+    turn, and the second call's "I'll back up the folder ... right away." shipped uncorrected. Off Windows, False."""
+    try:
+        from core import windows_write_gate
+
+        return bool(
+            windows_write_gate.active()
+            and str(getattr(fact, "status", "") or "").strip().lower() == "provider_did_not_answer"
+            and str(getattr(fact, "name", "") or "").strip().lower() in {"", "unknown"}
+        )
+    except Exception:
+        return False
 
 
 def _strip_unbacked_file_change_promises(

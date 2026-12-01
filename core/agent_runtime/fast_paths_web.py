@@ -311,6 +311,8 @@ def maybe_handle_url_read(
             body = _windows_failure_text(status, observation=observation, url=url)
         if isinstance(source_context, dict):
             source_context["runtime_notice_not_an_answer"] = True
+    if ok:
+        _record_fetched_page_on_windows(source_context, url=url, details=details, rendered=body)
     result = _machine_tool_fast_path_result(
         agent,
         user_input=user_input,
@@ -323,6 +325,76 @@ def maybe_handle_url_read(
     )
     if windows_failure:
         result.update(deterministic=True, success=False, task_outcome="failed")
+    return _declare_runtime_rendered_on_windows(result)
+
+
+def _record_fetched_page_on_windows(
+    source_context: dict[str, Any] | None,
+    *,
+    url: str,
+    details: dict[str, Any],
+    rendered: str,
+) -> None:
+    """On Windows, give this turn's grounding record the page this lane fetched, as its own typed observation.
+
+    0.7.5 acceptance C11 (Steve, final4): the fetch ran, but `execute_runtime_tool` is called directly here, so
+    nothing wrote it to `core.execution_records` or to an observation channel, and the publication gate judged the
+    reply against an empty turn: "The retrieval for this turn returned no usable rows". The row is exactly what the
+    reply shows (the rendered fetch, which is the page text under a one-line header), sourced to the final URL, and the
+    same row is the authorship record's runtime support. Only a
+    successful fetch is recorded; `record_typed_observations` keeps its own success filter. Off Windows, nothing."""
+    try:
+        from core import windows_write_gate
+
+        if not windows_write_gate.active():
+            return
+        text = str(rendered or "").strip()
+        if not text:
+            return
+        from core.grounding_lifecycle import record_typed_observations
+
+        final_url = str(details.get("final_url") or url).strip()
+        domain = ""
+        try:
+            from urllib.parse import urlsplit
+
+            domain = urlsplit(final_url).hostname or ""
+        except Exception:
+            domain = ""
+        row = {
+            "summary": text,
+            "result_url": final_url,
+            "origin_domain": domain,
+            "source_type": "tool_receipt",
+            "intent": "web.fetch",
+            "ok": True,
+        }
+        record_typed_observations(source_context, entries=[dict(row)])
+        # The authorship record reads its own support rows, not the grounding record's, so a model call served
+        # earlier in the turn (classification) would otherwise leave the reply judged as resting on that model alone.
+        from core.final_answer_authorship import record_runtime_support
+
+        record_runtime_support(source_context, support_rows=[dict(row)])
+    except Exception:
+        return
+
+
+def _declare_runtime_rendered_on_windows(result: Any) -> Any:
+    """On Windows, say in the lane's own typed field that runtime code wrote this reply from the fetch.
+
+    0.7.5 acceptance C11 (Steve, final4): "read the web page <url> and tell me what it says" reached this lane and
+    fetched the page, but a model call made earlier in the turn (classification, not the answer) was served, so the
+    grounding seal (core.grounding_lifecycle.seal_turn_grounding) counted the turn as model-written and the gate
+    withheld the page as an answer "nothing retrieved supports". The tool loop declares the same thing with this field
+    when a tool's result is the answer; this lane's reply is the rendered fetch, or the fetch's own failure, and no
+    model wrote any of it. Off Windows the result is as Mac ships it."""
+    try:
+        from core import windows_write_gate
+
+        if isinstance(result, dict) and windows_write_gate.active():
+            result["runtime_rendered_final"] = True
+    except Exception:
+        pass
     return result
 
 
