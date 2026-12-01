@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 
+from core import posix_tools
 from core import windows_write_gate as gate
 from tests.test_windows_075_acc_page_read import _steve_split
 from tests.test_windows_run_in_folder_served_end_to_end import HEADERS, chat, machine  # pytest fixtures, used by name
@@ -92,6 +93,7 @@ def _served_c11(chat, machine, monkeypatch, *, mode: str, served: str, page_ok: 
     from core.memory_first_router import ModelExecutionDecision
 
     monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    monkeypatch.setattr(posix_tools, "_IS_WINDOWS", True)  # both Windows seams, as on Steve's machine
     talk = chat(machine["desktop"], model_says="It says the page is fine.")
     opened: list[str] = []
 
@@ -146,8 +148,11 @@ def test_on_windows_steves_c11_publishes_the_fetched_page_served(chat, machine, 
 def test_on_windows_steves_c11_failed_fetch_says_so_served(chat, machine, monkeypatch) -> None:
     reply, opened = _served_c11(chat, machine, monkeypatch, mode="manual", served="metered", page_ok=False)
     assert opened == [PAGE_URL], reply
-    assert reply.startswith(f"I could not fetch `{PAGE_URL}`"), reply
-    assert "certificate verify failed" in reply and PAGE_TEXT not in reply, reply
+    # the lane's own reason, in the fixed words of the C12 fix: declared runtime-rendered, it must carry no
+    # exception or server text, so the raw "certificate verify failed" never reaches the reply
+    assert reply.startswith(f"I could not fetch `{PAGE_URL}`: "), reply
+    assert "the secure connection couldn't be checked" in reply, reply
+    assert "certificate verify failed" not in reply and PAGE_TEXT not in reply and WITHHELD not in reply, reply
 
 
 # --- C11 the lane's two helpers, on and off Windows ----------------------------------------------------------------
