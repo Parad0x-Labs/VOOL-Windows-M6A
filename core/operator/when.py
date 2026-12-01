@@ -318,6 +318,39 @@ def _date_for_day_word_on(day_word: str, target: Any, zone_now: datetime) -> boo
     return _date_for_day_word(word, zone_now) == target
 
 
+#: "Vancouver time", "New York time": one or two words naming a city, then "time" (Windows, 0.7.5 acceptance R16)
+_CITY_TIME_RE = re.compile(r"\b([A-Za-z][A-Za-z'.-]*)(?:\s+([A-Za-z][A-Za-z'.-]*))?\s+(?:time|timezone|time zone)\b", re.IGNORECASE)
+
+
+def _city_zone(text: str) -> tuple[str, Any] | None:
+    """On Windows, the IANA zone a city named before "time" stands for ("Vancouver time" is America/Vancouver), when
+    exactly one zone ends in that city; None otherwise and off Windows.
+
+    Steve, R16 (0.7.5 r075-final1 at 4f7c42a7, 1 Dec 2026): "remind me on March 14 2027 at 2:30 AM Vancouver time"
+    was saved as 02:30 UTC, since only an IANA path ("America/Vancouver") was read as a zone and the rest fell back to
+    the scheduling clock's zone, UTC when none is set. A name that is no city, or that ends more than one zone, still
+    falls through as before."""
+    try:
+        from core import windows_write_gate
+
+        if not windows_write_gate.active():
+            return None
+    except Exception:
+        return None
+    by_city: dict[str, list[str]] = {}
+    for name in available_timezones():
+        if "/" in name and name.split("/")[0] in _ZONE_ROOTS:
+            by_city.setdefault(name.rsplit("/", 1)[1].lower(), []).append(name)
+    for match in _CITY_TIME_RE.finditer(text):
+        first, second = match.group(1), match.group(2)
+        tries = [f"{first}_{second}", second] if second else [first]
+        for word in tries:
+            zones = sorted(by_city.get(str(word).replace(" ", "_").lower(), []))
+            if len(zones) == 1:
+                return zones[0], ZoneInfo(zones[0])
+    return None
+
+
 def _resolve_zone(text: str, host_zone: Any) -> tuple[str, Any]:
     match = _ZONE_RE.search(text)
     if match:
@@ -334,6 +367,9 @@ def _resolve_zone(text: str, host_zone: Any) -> tuple[str, Any]:
         except (ZoneInfoNotFoundError, ValueError, KeyError):
             if candidate.split("/")[0] in _ZONE_ROOTS:
                 raise ValueError(f"I could not recognize timezone {candidate}. Give me a valid named timezone.") from None
+    city = _city_zone(text)
+    if city is not None:
+        return city
     utc = re.search(r"\b(?:UTC|GMT)([+-])(\d{1,2})(?::?(\d{2}))?\b|\b(?:UTC|GMT)\b|(?<=\d)Z\b", text, re.IGNORECASE)
     if utc:
         if utc.group(1):
