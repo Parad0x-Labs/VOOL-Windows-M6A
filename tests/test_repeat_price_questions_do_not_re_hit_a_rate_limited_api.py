@@ -80,7 +80,7 @@ def counted_api(monkeypatch):
     web_research.reset_quote_cache_for_test()
     calls: list[list[str]] = []
 
-    def _fake_urlopen(request, timeout=None):
+    def _fake_urlopen(request, timeout=None, **_kwargs):
         url = request.full_url if hasattr(request, "full_url") else str(request)
         ids_part = url.split("ids=", 1)[1].split("&", 1)[0]
         requested = [item for item in ids_part.replace("%2C", ",").split(",") if item]

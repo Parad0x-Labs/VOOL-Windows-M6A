@@ -99,7 +99,7 @@ def test_news_rss_fallback_sorts_newest_first_and_windows_recency() -> None:
     )
     captured: dict[str, str] = {}
 
-    def fake_urlopen(request: object, timeout: float | None = None) -> _FakeResp:
+    def fake_urlopen(request: object, timeout: float | None = None, **_kwargs: object) -> _FakeResp:
         captured["url"] = getattr(request, "full_url", "")
         return _FakeResp(xml.encode("utf-8"))
 

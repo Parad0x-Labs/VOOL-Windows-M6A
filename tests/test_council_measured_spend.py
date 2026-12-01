@@ -113,7 +113,7 @@ def _seat_stream(lines: list[bytes], monkeypatch) -> dict[str, object]:
 
     captured: dict[str, object] = {}
 
-    def _fake_urlopen(request, timeout=None):
+    def _fake_urlopen(request, timeout=None, **_kwargs):
         path = getattr(request, "full_url", "")
         if path.endswith("/api/cloud/model"):
             # The model-pin write succeeds: these tests are about the turn, not the fence.

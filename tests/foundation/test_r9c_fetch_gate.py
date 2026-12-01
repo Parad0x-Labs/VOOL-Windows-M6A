@@ -30,7 +30,7 @@ def test_machine_download_refused_under_remote_fetch_veto(monkeypatch):
 
     token = _REMOTE_FETCH_FORBIDDEN.set(True)
     try:
-        def refused_open(request, *, timeout):
+        def refused_open(request, *, timeout, **_kwargs):
             raise RemoteFetchRefusedError("remote fetch is not permitted for this turn")
 
         monkeypatch.setattr(_ur, "urlopen", refused_open)

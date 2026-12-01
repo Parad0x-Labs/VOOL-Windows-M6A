@@ -52,7 +52,7 @@ def _fake_urlopen(monkeypatch, payload: dict) -> None:
         def read(self, *_a):
             return json.dumps(payload).encode("utf-8")
 
-    monkeypatch.setattr(media_tools.urllib.request, "urlopen", lambda _req, timeout=None: FakeResp())
+    monkeypatch.setattr(media_tools.urllib.request, "urlopen", lambda _req, timeout=None, **_kwargs: FakeResp())
 
 
 def test_no_service_configured() -> None:
@@ -88,7 +88,7 @@ def test_free_tier_three_per_day(monkeypatch) -> None:
 def test_generate_failure_is_not_metered(monkeypatch) -> None:
     _store_service()
 
-    def boom(_req, timeout=None):
+    def boom(_req, timeout=None, **_kwargs):
         raise OSError("down")
 
     monkeypatch.setattr(media_tools.urllib.request, "urlopen", boom)
@@ -148,7 +148,7 @@ def test_video_generate_runpod_wraps_input_and_parses_output(monkeypatch) -> Non
         def read(self, *_a):
             return json.dumps({"output": {"url": "https://vid.example.com/out.mp4"}}).encode("utf-8")
 
-    def fake(req, timeout=None):
+    def fake(req, timeout=None, **_kwargs):
         captured["body"] = json.loads(req.data.decode("utf-8"))
         captured["auth"] = req.headers.get("Authorization")
         return FakeResp()

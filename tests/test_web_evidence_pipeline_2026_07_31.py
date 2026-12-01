@@ -139,7 +139,7 @@ def _fetch_under_a_turn_scope(monkeypatch) -> None:
 def test_a_gzip_body_is_decompressed_not_handed_over_as_mojibake(monkeypatch) -> None:
     monkeypatch.setattr(
         http_fetch.urllib.request, "urlopen",
-        lambda req, timeout=None: _Resp(gzip.compress(_ARTICLE), encoding="gzip"),
+        lambda req, timeout=None, **_kwargs: _Resp(gzip.compress(_ARTICLE), encoding="gzip"),
     )
     result = http_fetch.http_fetch_text("https://www.python.org/downloads/")
     assert result["status"] == "ok"
@@ -155,7 +155,7 @@ def test_a_truncated_gzip_body_still_yields_what_arrived(monkeypatch) -> None:
     full = gzip.compress(varied)
     monkeypatch.setattr(
         http_fetch.urllib.request, "urlopen",
-        lambda req, timeout=None: _Resp(full[: int(len(full) * 0.9)], encoding="gzip"),
+        lambda req, timeout=None, **_kwargs: _Resp(full[: int(len(full) * 0.9)], encoding="gzip"),
     )
     result = http_fetch.http_fetch_text("https://example.com/p")
     assert result["status"] == "ok"
@@ -167,7 +167,7 @@ def test_a_truncated_gzip_body_still_yields_what_arrived(monkeypatch) -> None:
 def test_a_deflate_body_is_decompressed(monkeypatch) -> None:
     monkeypatch.setattr(
         http_fetch.urllib.request, "urlopen",
-        lambda req, timeout=None: _Resp(zlib.compress(_ARTICLE), encoding="deflate"),
+        lambda req, timeout=None, **_kwargs: _Resp(zlib.compress(_ARTICLE), encoding="deflate"),
     )
     assert "19 March 1932" in http_fetch.http_fetch_text("https://example.com/p")["text"]
 
@@ -176,7 +176,7 @@ def test_an_encoding_we_cannot_decode_reports_that_instead_of_emitting_garbage(m
     pytest.importorskip  # noqa: B018 - documented: brotli is not installed here on purpose
     monkeypatch.setattr(
         http_fetch.urllib.request, "urlopen",
-        lambda req, timeout=None: _Resp(b"\x1b\x2a\x00\xff not really brotli", encoding="br"),
+        lambda req, timeout=None, **_kwargs: _Resp(b"\x1b\x2a\x00\xff not really brotli", encoding="br"),
     )
     result = http_fetch.http_fetch_text("https://example.com/p")
     assert result["status"] == "unreadable_encoding"
@@ -186,7 +186,7 @@ def test_an_encoding_we_cannot_decode_reports_that_instead_of_emitting_garbage(m
 def test_an_uncompressed_body_is_unaffected(monkeypatch) -> None:
     monkeypatch.setattr(
         http_fetch.urllib.request, "urlopen",
-        lambda req, timeout=None: _Resp(_ARTICLE),
+        lambda req, timeout=None, **_kwargs: _Resp(_ARTICLE),
     )
     assert "19 March 1932" in http_fetch.http_fetch_text("https://example.com/p")["text"]
 
@@ -203,7 +203,7 @@ def test_a_long_article_that_merely_mentions_a_login_is_still_readable(monkeypat
         + ("The Sydney Harbour Bridge opened on 19 March 1932. " * 60)
         + "</p></body></html>"
     ).encode("utf-8")
-    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", lambda req, timeout=None: _Resp(article))
+    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", lambda req, timeout=None, **_kwargs: _Resp(article))
     result = http_fetch.http_fetch_text("https://en.wikipedia.org/wiki/Sydney_Harbour_Bridge")
     assert result["status"] == "ok"
     assert "19 March 1932" in result["text"]
@@ -215,14 +215,14 @@ def test_a_long_article_that_mentions_captcha_is_still_readable(monkeypatch) -> 
         + ("It distinguishes humans from software agents. " * 60)
         + "</p></body></html>"
     ).encode("utf-8")
-    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", lambda req, timeout=None: _Resp(article))
+    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", lambda req, timeout=None, **_kwargs: _Resp(article))
     assert http_fetch.http_fetch_text("https://en.wikipedia.org/wiki/CAPTCHA")["status"] == "ok"
 
 
 def test_a_real_block_page_is_still_caught(monkeypatch) -> None:
     # A genuine block page is short and is almost entirely the notice itself.
     block = b"<html><body><h1>Are you human?</h1><p>Please complete the captcha to continue.</p></body></html>"
-    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", lambda req, timeout=None: _Resp(block))
+    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", lambda req, timeout=None, **_kwargs: _Resp(block))
     result = http_fetch.http_fetch_text("https://example.com/blocked")
     assert result["status"] == "captcha"
     assert result["text"] == ""
@@ -230,5 +230,5 @@ def test_a_real_block_page_is_still_caught(monkeypatch) -> None:
 
 def test_a_real_login_wall_is_still_caught(monkeypatch) -> None:
     wall = b"<html><body><h1>Sign in to continue</h1><p>Enter your password.</p></body></html>"
-    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", lambda req, timeout=None: _Resp(wall))
+    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", lambda req, timeout=None, **_kwargs: _Resp(wall))
     assert http_fetch.http_fetch_text("https://example.com/login")["status"] == "login_wall"
