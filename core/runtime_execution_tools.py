@@ -2927,6 +2927,37 @@ def _address_typed_this_turn(address: Any, context: dict[str, Any] | None) -> bo
     return bool(re.search(pattern, text, re.IGNORECASE if fold else 0))
 
 
+_TYPED_WALLET_ADDRESS_RE = re.compile(r"(?<![0-9A-Za-z])(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})(?![0-9A-Za-z])")
+
+
+def _typed_address_for_named_recipient(destination: Any, context: dict[str, Any] | None) -> str:
+    """Windows (0.7.5 C21, Steve final4 on 28c2f5d9): the one whole wallet address the person typed this turn, when the
+    destination names a recipient beside it; "" otherwise and off Windows.
+
+    With two contacts sharing a name, "send 0.01 SOL to Testy <full address>" reached the resolver as one name ("Testy
+    <address>"), which matched no single contact and asked which one, so the address the person typed
+    was never used. An address typed whole is the person's own choice: when the destination carries it beside a name,
+    that address is the destination. A part of an address is not a whole token, so it still asks which one. Two typed
+    addresses decide nothing, and a destination that is only a name is left to the resolver and the which-one hold."""
+    from core import windows_write_gate
+    from core.wallet import transfers
+
+    value = str(destination or "").strip()
+    text = _turn_user_text(context)
+    if not windows_write_gate.active() or not value or text is None or transfers.destination_family(value):
+        return ""
+    typed: dict[str, str] = {}
+    for match in _TYPED_WALLET_ADDRESS_RE.finditer(text):
+        token = match.group(0)
+        if transfers.destination_family(token):
+            typed.setdefault(_recipient_value(token), token)
+    if len(typed) != 1:
+        return ""
+    folded, address = next(iter(typed.items()))
+    carried = any(_recipient_value(m.group(0)) == folded for m in _TYPED_WALLET_ADDRESS_RE.finditer(value))
+    return address if carried else ""
+
+
 def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: dict[str, Any] | None) -> RuntimeExecutionResult:
     """The model-facing wallet surface: status, propose, simulate, payment_status.
 
@@ -2992,6 +3023,9 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
                     details={"observation": _tool_observation(intent=intent, tool_surface="wallet", ok=True, status="recipient_ambiguous")},
                 )
 
+            typed_address = _typed_address_for_named_recipient(args.get("destination"), context)
+            if typed_address:
+                args = {**args, "destination": typed_address}
             typed_by_person = _address_typed_this_turn(args.get("destination"), context)
             asked = "" if typed_by_person else _asked_recipient_question(str(args.get("destination") or ""), context)
             if asked:
