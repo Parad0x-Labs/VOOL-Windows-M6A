@@ -110,6 +110,26 @@ def is_brake_command(user_text: str) -> bool:
     return bool(_STOPALL_RE.match(text) or _STOP_RE.match(text) or _START_RE.match(text))
 
 
+# Windows (0.7.5 C18): a short question about what the brake command does ("what does /stopx402 do?") is answered
+# from source here, beside the command it asks about. The grounded answer in core.web0_project_grounding is no longer
+# reached by the chat lane (its topic interception was removed from core/web/api/service.py on 2026-09-16), so the model
+# answered with a generic x402 definition. Only a definitional lead naming /stopx402 or /freeze, in a short message,
+# matches: a longer message that mentions the command reaches the ordinary lanes as before.
+_BRAKE_QUESTION_RE = re.compile(
+    r"^\s*(?:what\s+(?:does|do|is|will|would)|what's|whats|explain|describe|tell\s+me\s+(?:about|what)|how\s+does)\s+"
+    r"(?:the\s+)?(?:/stop[\s_-]?x402|stop[\s_-]?x402|/freeze)(?:\s+(?:command|do|does|mean|work|actually\s+do))*"
+    r"\s*[?.!]*(?:\s*(?:please\s+)?(?:do\s+not|don't|dont)\s+(?:execute|run|do)\s+it\s*[.!]*)?\s*$",
+    re.IGNORECASE,
+)
+_BRAKE_QUESTION_MAX_CHARS = 80
+
+
+def is_brake_question(user_text: str) -> bool:
+    """True for a short question asking what /stopx402 (or /freeze) does. Never true for the command itself."""
+    text = str(user_text or "")
+    return len(text) <= _BRAKE_QUESTION_MAX_CHARS and bool(_BRAKE_QUESTION_RE.match(text)) and not is_brake_command(text)
+
+
 def _on_windows() -> bool:
     """Whether the Windows wording applies (patched by tests through windows_write_gate._IS_WINDOWS)."""
     try:
@@ -374,5 +394,11 @@ def maybe_handle_agent_brake(
             ),
             intent="agent_brake_start",
         )
+
+    if _on_windows() and is_brake_question(text):
+        # Answers only; nothing is frozen or lifted. The wording is the grounded Windows answer, kept in one place.
+        from core.web0_project_grounding import _stopx402_control_answer
+
+        return _response(_stopx402_control_answer(), intent="vool_stopx402_control")
 
     return None
