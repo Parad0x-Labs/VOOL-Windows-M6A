@@ -13,11 +13,13 @@ on:
         type: boolean
         default: false
 
-# Keyed on the branch (head_ref for a PR event, ref otherwise), so a newer push, a dispatch on
-# the same branch and the ready-for-review run all replace the run still queued or in flight.
+# Keyed on the branch (head_ref for a PR event, ref otherwise), so a newer push and the
+# ready-for-review run replace the push or PR run still queued or in flight. A manual dispatch has
+# its own group and is never cancelled (VOOL CI method, 1 Dec 2026): a later dispatch waits behind
+# it, and a push cannot cancel it because the two never share a group.
 concurrency:
-  group: ci-${{ github.head_ref || github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.focused_ci && 'diagnostic' || 'full' }}
-  cancel-in-progress: true
+  group: ci-${{ github.head_ref || github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.focused_ci && 'diagnostic' || 'full' }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 env:
   # Pin the pip environment once for every job in this workflow.
