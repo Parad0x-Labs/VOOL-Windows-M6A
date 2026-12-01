@@ -10,7 +10,8 @@ address still asks which one, and a destination that is only a name is left to t
 
 Chief of Staff's review asks, each a row here: (a) the card's destination is the full typed address, resolved as an
 address given directly, never the name shown as verified for it; (b) an address not saved for any contact the typed name
-matches is flagged on the chat reply and on the approval sheet before the PIN; (c) only the person's own words count:
+matches (display name or alias), or a name no contact has, gets a question instead of a card, and the model cannot answer it with that address
+alone in the same turn (Security Architect asked for the question over a card warning); (c) only the person's own words count:
 the owner's own local session, this turn's message, outside quoted lines and fenced blocks. Nothing skips approval: the
 proposal waits as pending_approval for the owner's PIN in the wallet.
 
@@ -78,16 +79,35 @@ def test_on_windows_steves_c21_message_puts_the_typed_address_on_the_card(two_te
 @pytest.mark.parametrize(("name", "address"), (
     ("Testy", STRANGER),  # saved for nobody
     ("Testy Ann", OTHER),  # saved, but for Testy Bob
+    ("Zed", STEVE_ROW_4),  # a name no contact has
 ))
-def test_on_windows_an_address_not_saved_for_the_typed_name_is_flagged_on_the_card(two_testys, monkeypatch, name, address) -> None:
-    seen = _script(two_testys, monkeypatch, [{"destination": f"{name} {address}", "asset": "SOL", "amount": "0.01"}])
-    reply = _turn(two_testys, f"send 0.01 SOL to {name} {address}")
+def test_on_windows_a_name_beside_an_address_it_does_not_hold_asks_instead(two_testys, monkeypatch, name, address) -> None:
+    # Security Architect: a name beside an address saved for someone else (or no one) is the which-one conflict and the
+    # address-poisoning shape. VOOL asks; the model cannot answer by passing the address alone in the same turn.
+    seen = _script(two_testys, monkeypatch, [{"destination": f"{name} {address}", "asset": "SOL", "amount": "0.01"},
+                                             {"destination": address, "asset": "SOL", "amount": "0.01", "chain": "solana"}])
+    said: list[str] = []
+    scripted = rt._wallet_model_tool
+
+    def capture(intent, arguments, source_context):
+        result = scripted(intent, arguments, source_context)
+        said.append(result.response_text)
+        return result
+
+    monkeypatch.setattr(rt, "_wallet_model_tool", capture)
+    _turn(two_testys, f"send 0.01 SOL to {name} {address}")
+    assert [status for _d, _t, _s, status in seen] == ["recipient_ambiguous", "recipient_ambiguous"], seen
+    assert _pending() == []
+    question = f"The address you typed, {address}, is not saved for {name}"
+    assert said[0].startswith(question) and said[1].startswith(question), said
+
+
+def test_on_windows_an_alias_beside_its_contacts_address_goes_on_the_card(two_testys, monkeypatch) -> None:
+    seen = _script(two_testys, monkeypatch, [_named_with(f"Annie {STEVE_ROW_4}")])
+    reply = _turn(two_testys, f"send 1 USDT to Annie {STEVE_ROW_4}")
     assert [status for _d, _t, _s, status in seen] == ["pending_approval"], seen
     (proposal,) = _pending()
-    assert proposal.destination == address
-    warning = _card(proposal.proposal_id)["recipient"]["warning"]
-    assert warning.startswith(f"This address is not saved for {name}.")
-    assert f"Check before approving: This address is not saved for {name}." in reply
+    assert proposal.destination == STEVE_ROW_4 and "Which one?" not in reply
 
 
 @pytest.mark.parametrize(("message", "destination"), (
@@ -139,7 +159,7 @@ def test_on_windows_two_typed_addresses_decide_nothing(two_testys, monkeypatch) 
 ))
 def test_on_windows_the_typed_address_is_taken_only_whole_and_only_beside_a_name(monkeypatch, destination, text, expected) -> None:
     monkeypatch.setattr(gate, "_IS_WINDOWS", True)
-    assert rt._typed_address_for_named_recipient(destination, _own(text)) == expected
+    assert rt._typed_address_for_named_recipient(destination, _own(text))[:2] == expected
 
 
 @pytest.mark.parametrize("text", (
@@ -149,14 +169,14 @@ def test_on_windows_the_typed_address_is_taken_only_whole_and_only_beside_a_name
 ))
 def test_on_windows_an_address_only_in_quoted_or_pasted_blocks_is_not_used(monkeypatch, text) -> None:
     monkeypatch.setattr(gate, "_IS_WINDOWS", True)
-    assert rt._typed_address_for_named_recipient(f"Testy {STEVE_ROW_4}", _own(text)) == ("", "")
+    assert rt._typed_address_for_named_recipient(f"Testy {STEVE_ROW_4}", _own(text)) == ("", "", False)
 
 
 @pytest.mark.parametrize("principal", ("remote_untrusted", "", None))
 def test_on_windows_a_turn_not_from_the_owners_own_session_is_not_used(monkeypatch, principal) -> None:
     monkeypatch.setattr(gate, "_IS_WINDOWS", True)
     context = {"turn_request": {"user_text": f"send Testy 1 USDT {STEVE_ROW_4}", "trust_principal": principal}}
-    assert rt._typed_address_for_named_recipient(f"Testy {STEVE_ROW_4}", context) == ("", "")
+    assert rt._typed_address_for_named_recipient(f"Testy {STEVE_ROW_4}", context) == ("", "", False)
 
 
 def test_on_windows_an_address_only_in_fetched_or_earlier_content_is_not_used(two_testys, monkeypatch) -> None:
@@ -176,4 +196,4 @@ def test_on_windows_an_address_only_in_fetched_or_earlier_content_is_not_used(tw
 def test_off_windows_the_destination_is_left_as_given(monkeypatch) -> None:
     monkeypatch.setattr(gate, "_IS_WINDOWS", False)
     context = _own(f"send Testy 1 USDT {STEVE_ROW_4}")
-    assert rt._typed_address_for_named_recipient(f"Testy {STEVE_ROW_4}", context) == ("", "")
+    assert rt._typed_address_for_named_recipient(f"Testy {STEVE_ROW_4}", context) == ("", "", False)
