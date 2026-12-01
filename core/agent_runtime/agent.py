@@ -918,7 +918,8 @@ def _seal_semantic_result(
         from core.remote_fetch_policy import remote_fetch_attempt_count
 
         result = _ground_urls(
-            result, user_input=user_input, fetch_attempts=remote_fetch_attempt_count()
+            result, user_input=user_input, fetch_attempts=remote_fetch_attempt_count(),
+            source_context=source_context,
         )
     except ImportError:
         pass

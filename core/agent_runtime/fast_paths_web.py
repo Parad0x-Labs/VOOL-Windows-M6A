@@ -203,7 +203,7 @@ def maybe_handle_url_read(
         return off
     request = url_read_request(user_input)
     if request is None:
-        return None
+        return _windows_local_only_link_question(agent, user_input, session_id=session_id, source_context=source_context)
 
     from core.agent_runtime.fast_paths_machine import _machine_tool_fast_path_result
     from core.runtime_execution_tools import execute_runtime_tool
@@ -228,6 +228,13 @@ def maybe_handle_url_read(
         or str(getattr(execution, "response_text", "") or "")
     ).strip()
     body = _render(execution, url=url) if ok else _failure_text(status, reason=reason, url=url)
+    if not ok and status in {"disabled", "disabled_by_policy"}:
+        # Windows: with Local Only on, the fetch was refused because of Local Only (its contract is
+        # unsupported and the outbound door refuses it), so the reply names Local Only first (C8).
+        from core.agent_runtime import windows_local_only_link
+
+        if windows_local_only_link.applies(source_context):
+            body = windows_local_only_link.local_only_link_reply(url, source_context=source_context)
     return _machine_tool_fast_path_result(
         agent,
         user_input=user_input,
@@ -237,6 +244,31 @@ def maybe_handle_url_read(
         execution=execution,
         reason="web_fetch_fast_path" if ok else "web_fetch_fast_path_failed",
         response_text=body,
+    )
+
+
+def _windows_local_only_link_question(
+    agent: Any, user_input: str, *, session_id: str, source_context: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Windows, Local Only on: a pasted link asked about with no read verb is answered naming Local Only (C8).
+
+    Local Only keeps the page closed, so the model would answer from what it already knows with no word about
+    why the link stayed shut. None off Windows, with Local Only off, or when the message asks nothing about a link.
+    """
+    from core.agent_runtime import windows_local_only_link
+
+    if not windows_local_only_link.applies(source_context):
+        return None
+    url = windows_local_only_link.link_question_url(user_input)
+    if url is None:
+        return None
+    return agent._fast_path_result(
+        session_id=session_id,
+        user_input=user_input,
+        response=windows_local_only_link.local_only_link_reply(url, source_context=source_context),
+        confidence=0.97,
+        source_context=source_context,
+        reason="windows_local_only_link_question",
     )
 
 
