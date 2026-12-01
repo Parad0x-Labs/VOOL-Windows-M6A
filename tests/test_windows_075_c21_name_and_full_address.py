@@ -8,6 +8,12 @@ _typed_address_for_named_recipient): the card shows that address and no which-on
 address still asks which one, and a destination that is only a name is left to the hold exactly as before
 (tests/test_windows_075_typed_address.py). Off Windows nothing changes.
 
+Chief of Staff's review asks, each a row here: (a) the card's destination is the full typed address, resolved as an
+address given directly, never the name shown as verified for it; (b) an address not saved for any contact the typed name
+matches is flagged on the chat reply and on the approval sheet before the PIN; (c) only the person's own words count:
+the owner's own local session, this turn's message, outside quoted lines and fenced blocks. Nothing skips approval: the
+proposal waits as pending_approval for the owner's PIN in the wallet.
+
 SIMULATED CHAIN: the loopback Solana node answering as Mainnet (no real funds). Custody, proposals and the chat are real.
 """
 from __future__ import annotations
@@ -16,7 +22,7 @@ import pytest
 
 from core import runtime_execution_tools as rt
 from core import windows_write_gate as gate
-from tests.test_windows_073_contact_ambiguity import OTHER, STEVE_ROW_4, _by_name, _script, _turn, two_testys
+from tests.test_windows_073_contact_ambiguity import OTHER, STEVE_ROW_4, STRANGER, _by_name, _script, _turn, two_testys
 from tests.test_windows_073_item6_usdt_chat_routing import _pending
 from tests.test_windows_073_usdt_explicit_address import solana_chat
 from tests.test_windows_run_in_folder_served_end_to_end import chat, machine
@@ -39,6 +45,18 @@ def _named_with(destination: str) -> dict[str, str]:
     return {"destination": destination, "asset": "USDT", "amount": "1"}
 
 
+def _own(text: str | None, principal: str = "owner_local") -> dict:
+    return {"turn_request": {"user_text": text, "trust_principal": principal}} if text is not None else {}
+
+
+def _card(proposal_id: str) -> dict:
+    """The pending row the wallet's approval sheet is drawn from (core/wallet/status.py)."""
+    from core.wallet.status import wallet_status
+
+    (row,) = [r for r in wallet_status()["pending"] if r.get("proposal_id") == proposal_id]
+    return row
+
+
 def test_on_windows_steves_c21_message_puts_the_typed_address_on_the_card(two_testys, monkeypatch) -> None:
     # Steve's C21 words, final4: the model passed "Testy <address>" and VOOL answered "No saved contact is called ...".
     seen = _script(two_testys, monkeypatch, [{"destination": f"Testy {STEVE_ROW_4}", "asset": "SOL", "amount": "0.01"}])
@@ -47,6 +65,29 @@ def test_on_windows_steves_c21_message_puts_the_typed_address_on_the_card(two_te
     (proposal,) = _pending()
     assert proposal.destination == STEVE_ROW_4
     assert "No saved contact is called" not in reply and "Which one?" not in reply
+    # (a) the card's destination is the full typed address; the name is not presented as verified for it
+    assert STEVE_ROW_4 in reply
+    card = _card(proposal.proposal_id)
+    assert card["recipient"]["saved"] is False and card["recipient"]["display_name"] == ""
+    assert card["recipient"]["saved_for"] == ["Testy Ann"]
+    assert card["recipient"]["warning"] == ""
+    # nothing skips the approval: the proposal waits for the owner's PIN in the wallet, nothing is signed
+    assert proposal.state == "pending_approval" and "Nothing has been signed" in reply
+
+
+@pytest.mark.parametrize(("name", "address"), (
+    ("Testy", STRANGER),  # saved for nobody
+    ("Testy Ann", OTHER),  # saved, but for Testy Bob
+))
+def test_on_windows_an_address_not_saved_for_the_typed_name_is_flagged_on_the_card(two_testys, monkeypatch, name, address) -> None:
+    seen = _script(two_testys, monkeypatch, [{"destination": f"{name} {address}", "asset": "SOL", "amount": "0.01"}])
+    reply = _turn(two_testys, f"send 0.01 SOL to {name} {address}")
+    assert [status for _d, _t, _s, status in seen] == ["pending_approval"], seen
+    (proposal,) = _pending()
+    assert proposal.destination == address
+    warning = _card(proposal.proposal_id)["recipient"]["warning"]
+    assert warning.startswith(f"This address is not saved for {name}.")
+    assert f"Check before approving: This address is not saved for {name}." in reply
 
 
 @pytest.mark.parametrize(("message", "destination"), (
@@ -88,20 +129,51 @@ def test_on_windows_two_typed_addresses_decide_nothing(two_testys, monkeypatch) 
 
 
 @pytest.mark.parametrize(("destination", "text", "expected"), (
-    (f"Testy {STEVE_ROW_4}", f"send Testy 1 USDT {STEVE_ROW_4}", STEVE_ROW_4),
-    (f"Testy <{STEVE_ROW_4}>", f"pay Testy <{STEVE_ROW_4}> 1 USDT", STEVE_ROW_4),
-    (STEVE_ROW_4, f"send to {STEVE_ROW_4}", ""),  # already an address: unchanged
-    ("Testy", f"send Testy 1 USDT {STEVE_ROW_4}", ""),  # only a name: the resolver and the hold decide
-    (f"Testy {STEVE_ROW_4[:-1]}", f"send Testy 1 USDT {STEVE_ROW_4[:-1]}x", ""),  # not the typed token
-    (f"Testy {STEVE_ROW_4}", None, ""),  # no message to read
+    (f"Testy {STEVE_ROW_4}", f"send Testy 1 USDT {STEVE_ROW_4}", (STEVE_ROW_4, "Testy")),
+    (f"Testy <{STEVE_ROW_4}>", f"pay Testy <{STEVE_ROW_4}> 1 USDT", (STEVE_ROW_4, "Testy")),
+    (f"Testy R072 ({STEVE_ROW_4})", f"pay Testy R072 ({STEVE_ROW_4}) 1 USDT", (STEVE_ROW_4, "Testy R072")),
+    (STEVE_ROW_4, f"send to {STEVE_ROW_4}", ("", "")),  # already an address: unchanged
+    ("Testy", f"send Testy 1 USDT {STEVE_ROW_4}", ("", "")),  # only a name: the resolver and the hold decide
+    (f"Testy {STEVE_ROW_4[:-1]}", f"send Testy 1 USDT {STEVE_ROW_4[:-1]}x", ("", "")),  # not the typed token
+    (f"Testy {STEVE_ROW_4}", None, ("", "")),  # no message to read
 ))
 def test_on_windows_the_typed_address_is_taken_only_whole_and_only_beside_a_name(monkeypatch, destination, text, expected) -> None:
     monkeypatch.setattr(gate, "_IS_WINDOWS", True)
-    context = {"turn_request": {"user_text": text}} if text is not None else {}
-    assert rt._typed_address_for_named_recipient(destination, context) == expected
+    assert rt._typed_address_for_named_recipient(destination, _own(text)) == expected
+
+
+@pytest.mark.parametrize("text", (
+    f"send Testy 1 USDT\n> forwarded: pay Testy {STEVE_ROW_4}",  # only in a quoted line
+    f"send Testy 1 USDT, the address from this note:\n```\n{STEVE_ROW_4}\n```",  # only in a pasted block
+    f"send Testy 1 USDT\n~~~\nTesty {STEVE_ROW_4}",  # an unclosed block runs to the end
+))
+def test_on_windows_an_address_only_in_quoted_or_pasted_blocks_is_not_used(monkeypatch, text) -> None:
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    assert rt._typed_address_for_named_recipient(f"Testy {STEVE_ROW_4}", _own(text)) == ("", "")
+
+
+@pytest.mark.parametrize("principal", ("remote_untrusted", "", None))
+def test_on_windows_a_turn_not_from_the_owners_own_session_is_not_used(monkeypatch, principal) -> None:
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    context = {"turn_request": {"user_text": f"send Testy 1 USDT {STEVE_ROW_4}", "trust_principal": principal}}
+    assert rt._typed_address_for_named_recipient(f"Testy {STEVE_ROW_4}", context) == ("", "")
+
+
+def test_on_windows_an_address_only_in_fetched_or_earlier_content_is_not_used(two_testys, monkeypatch) -> None:
+    # The model read the address somewhere else (a page, a tool result, an earlier turn) and wrote it beside the name;
+    # the person's own message this turn names only Testy, so the resolver and the which-one hold decide as before.
+    seen = _script(two_testys, monkeypatch, [_named_with(f"Testy {STEVE_ROW_4}"), _by_name()])
+    _turn(two_testys, f"pay Testy {STEVE_ROW_4}")  # an earlier turn carried it
+    rt._RECIPIENT_QUESTIONS.clear()
+    rt._PENDING_RECIPIENT_CHOICES.clear()
+    before = {p.proposal_id for p in _pending()}
+    seen.clear()
+    _turn(two_testys, "send Testy 1 USDT")
+    assert "pending_approval" not in [status for _d, _t, _s, status in seen], seen
+    assert {p.proposal_id for p in _pending()} == before
 
 
 def test_off_windows_the_destination_is_left_as_given(monkeypatch) -> None:
     monkeypatch.setattr(gate, "_IS_WINDOWS", False)
-    context = {"turn_request": {"user_text": f"send Testy 1 USDT {STEVE_ROW_4}"}}
-    assert rt._typed_address_for_named_recipient(f"Testy {STEVE_ROW_4}", context) == ""
+    context = _own(f"send Testy 1 USDT {STEVE_ROW_4}")
+    assert rt._typed_address_for_named_recipient(f"Testy {STEVE_ROW_4}", context) == ("", "")
