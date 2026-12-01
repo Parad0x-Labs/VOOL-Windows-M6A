@@ -165,6 +165,49 @@ _LIST_ONE_AT_A_TIME = r"""
 })();
 """
 
+_PROOFS = r"""
+(async () => {
+  const out = {};
+  const count = (re) => sent.filter((u) => re.test(u)).length;
+  window.__voolLaneShowChat('a');
+  // Opening a chat asks for every saved answer's proof at once; on a slow server they hang.
+  const proofsA = [1, 2, 3, 4, 5, 6].map((n) => fetch('/api/chat/proof?session=a&request_id=r' + n));
+  await tick();
+  out.proofs_out = count(/chat\/proof/);
+  // The chat's history (the body the person is waiting for) and Send never wait behind them,
+  // and the other background slot still serves the periodic reads.
+  const history = fetch('/api/chat/history?session=b');
+  const turn = fetch('/api/chat', { method: 'POST', body: '{}' });
+  const usage = fetch('/api/runtime/usage');
+  await tick();
+  out.history_sent = count(/history\?session=b$/);
+  out.turn_sent = count(/\/api\/chat$/);
+  out.usage_sent = count(/runtime\/usage/);
+  pending.filter((p) => /runtime\/usage|history\?session=b$|\/api\/chat$/.test(p.url)).forEach((p) => p.done());
+  out.user_answered = (await Promise.all([history, turn, usage].map((p) => p.then((r) => r.ok)))).every(Boolean);
+  // The person switches to chat b: chat a's proofs leave the lane, the one in flight included.
+  window.__voolLaneShowChat('b');
+  // The one in flight is aborted on the network (this fake rejects it as a plain Error); the five
+  // still waiting reject as AbortError and never reach the server.
+  out.proofs_a = await Promise.all(proofsA.map((p) => p.then(() => 'answered', (e) => e.name)));
+  out.in_flight_a_left = !pending.some((p) => p.url.includes('session=a'));
+  out.proof_a_after_switch = await fetch('/api/chat/proof?session=a&request_id=r9').then(() => 'answered', (e) => e.name);
+  out.proofs_a_sent = count(/chat\/proof\?session=a/);
+  // Chat b's proofs go out one at a time, and a hung one gives its slot back at the cap.
+  const proofsB = [fetch('/api/chat/proof?session=b&request_id=s1'), fetch('/api/chat/proof?session=b&request_id=s2')];
+  await tick();
+  out.proofs_b_out = count(/chat\/proof\?session=b/);
+  out.first_b = await proofsB[0].then(() => 'answered', () => 'gave the slot back');
+  await tick();
+  out.proofs_b_after_cap = count(/chat\/proof\?session=b/);
+  pending.filter((p) => p.url.includes('request_id=s2')).forEach((p) => p.done());
+  out.second_b = await proofsB[1].then((r) => r.ok);
+  out.peak = peak;
+  out.console_writes = warnings.length;
+  console.log(JSON.stringify(out));
+})();
+"""
+
 
 def _run(scenario: str = _MAIN, *, cap_ms: int | None = None) -> dict:
     node = shutil.which("node")
@@ -224,6 +267,36 @@ def test_chat_list_reads_go_one_at_a_time_and_never_take_the_second_slot() -> No
     assert out["list_sent_after_first"] == 2
     assert out["later_answered"] == [True] * 3
     assert out["console_writes"] == 0
+
+
+def test_answer_proofs_go_one_at_a_time_and_leave_with_the_chat() -> None:
+    """Steve, final4 (1 Dec): after an API restart /api/chat/proof answered in 500 s or more; a chat's
+    proofs took every connection, and the next chat's history and Send waited. Proofs now share the
+    lane one at a time, capped, and a chat the person has left drops its proofs."""
+    out = _run(_PROOFS, cap_ms=50)
+    assert out["proofs_out"] == 1
+    assert out["history_sent"] == 1 and out["turn_sent"] == 1 and out["usage_sent"] == 1
+    assert out["user_answered"] is True
+    assert out["proofs_a"][0] != "answered" and out["proofs_a"][1:] == ["AbortError"] * 5
+    assert out["in_flight_a_left"] is True
+    assert out["proof_a_after_switch"] == "AbortError" and out["proofs_a_sent"] == 1
+    assert out["proofs_b_out"] == 1
+    assert out["first_b"] == "gave the slot back"
+    assert out["proofs_b_after_cap"] == 2 and out["second_b"] is True
+    assert out["console_writes"] == 0
+
+
+def test_a_windows_page_tells_the_lane_which_chat_is_on_screen(monkeypatch) -> None:
+    from core import generated_files
+
+    hook = "window.__voolLaneShowChat(displayedChat);"
+    monkeypatch.setattr(generated_files, "host_is_windows", lambda: True)
+    served = page._host_chat_template()
+    assert served.count(hook) == 1
+    start = served.index("function setDisplayedChat(chatId) {")
+    assert start < served.index(hook) < served.index("return view;", start)
+    monkeypatch.setattr(generated_files, "host_is_windows", lambda: False)
+    assert "__voolLaneShowChat" not in page._host_chat_template()
 
 
 def test_an_aborted_waiting_read_leaves_the_lane_and_never_reaches_the_server() -> None:
