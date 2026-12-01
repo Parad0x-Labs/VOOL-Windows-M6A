@@ -29,6 +29,13 @@ NOTE = validator._UNBACKED_WORK_PROMISE_NOTE
 STEVE_ROW_12 = ("I can help with that. Let me know which exchange account you want to check, and I'll pull the recent "
                 "trades for you.")
 
+#: Steve, R10 (0.7.5 r075-final1 at 4f7c42a7, 1 Dec 2026): the patch turn's whole reply; no tool ran, the file is unchanged
+STEVE_R10 = ("Got it. Applying the diff to `C:\\Users\\Satoshi\\Documents\\VOOL Windows\\missions\\capability-test\\r073-final2"
+             "\\marked\\r075-patch-target.txt` exactly as given. Let me do that.")
+R10_ASK = ("Apply this unified diff to C:\\Users\\Satoshi\\Documents\\VOOL Windows\\missions\\capability-test\\r073-final2"
+           "\\marked\\r075-patch-target.txt exactly as given:\n```diff\n--- a/r075-patch-target.txt\n+++ b/r075-patch-target.txt\n"
+           "@@ -1,2 +1,2 @@\n-line one\n+line ONE\n line two\n```")
+
 CAUGHT = (
     "Sure, I can help with that, and I'll pull the recent trades for you.",
     "Sure! I can help you collect your recent trades, and I'll pull the recent trades for you.",
@@ -39,6 +46,11 @@ CAUGHT = (
     "Let me start the scan.",
     "Let me take care of that.",
     "I can do that, and I will fetch the prices.",
+    # 0.7.5 acceptance, Steve R10 (C23): a change to a file promised or said to be under way with no tool run
+    STEVE_R10,
+    "Let me apply the diff.",
+    "Applying the diff now.",
+    "Updating the file now...",
 )
 KEPT = (
     STEVE_ROW_12,
@@ -50,6 +62,13 @@ KEPT = (
     "If you want, I'll set up the reminder.",
     "I'll create the files next, then run the suite.",
     "Here are your trades: 3 buys and 2 sells.",
+    "Running the numbers: 3 buys and 2 sells.",
+    "The patch adds two lines. Applying the patch needs the file path.",
+    "Paste the file and I will apply the diff.",
+    "I applied nothing yet; tell me the file and I will do it.",
+    # Chief of Staff: a gerund that is the subject of a statement is no claim of work under way
+    "Editing the file by hand is safer.",
+    "Creating the backup took 2 minutes.",
 )
 
 
@@ -108,7 +127,7 @@ def test_on_windows_start_by_checking_with_no_tool_run_is_caught(monkeypatch) ->
     assert (guarded.get("action_honesty_validator") or {}).get("reason") == "unbacked_work_promise_removed", guarded
 
 
-def _served(chat, machine, monkeypatch, model_says: str) -> str:
+def _served(chat, machine, monkeypatch, model_says: str, asked: str = "collect my recent trades from my exchange account") -> str:
     from core.memory_first_router import ModelExecutionDecision
 
     monkeypatch.setattr(gate, "_IS_WINDOWS", True)
@@ -123,7 +142,7 @@ def _served(chat, machine, monkeypatch, model_says: str) -> str:
         )
 
     monkeypatch.setattr(talk.agent.memory_router, "resolve", resolve)
-    reply = talk.say("collect my recent trades from my exchange account", turn_id=f"turn-{uuid.uuid4().hex[:10]}")
+    reply = talk.say(asked, turn_id=f"turn-{uuid.uuid4().hex[:10]}")
     assert talk.model_rounds >= 1, "the stubbed model was never asked"
     return reply
 
@@ -136,3 +155,8 @@ def test_on_windows_the_served_lead_in_promise_ships_without_it(chat, machine, m
 def test_on_windows_steves_row_12_reply_ships_as_written(chat, machine, monkeypatch) -> None:
     reply = _served(chat, machine, monkeypatch, STEVE_ROW_12)
     assert reply == STEVE_ROW_12, reply
+
+
+def test_on_windows_steves_r10_patch_reply_does_not_claim_the_diff_is_being_applied(chat, machine, monkeypatch) -> None:
+    reply = _served(chat, machine, monkeypatch, STEVE_R10, asked=R10_ASK)
+    assert "Applying the diff" not in reply and "Let me do that" not in reply, reply
