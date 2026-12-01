@@ -15244,6 +15244,7 @@ _WINDOWS_FETCH_LANES_JS = r'''
   const CHAT_OPEN_READS = { '/api/chat/history': 'session', '/api/chat/pins': 'session',
     '/api/chat/queue': 'session', '/api/cloud/model': 'session_id' };
   const openReads = new Set();   // {chat, controller} for chat-opening reads still out
+  const leftChats = new Set();   // chats the person has had on screen and moved away from
   const PROOF = '/api/chat/proof';
   let proofOut = null, shownChat = null;
   const ONE_AT_A_TIME = new Set(['/api/chat/sessions']);
@@ -15268,7 +15269,7 @@ _WINDOWS_FETCH_LANES_JS = r'''
     try { const url = new URL(key); return url.pathname.replace(/\/+$/, '') === PROOF ? (url.searchParams.get('session') || '') : null; } catch (e) { return null; }
   }
   function leftChat(job) { return job.proofChat !== null && shownChat !== null && job.proofChat !== shownChat; }
-  // The chat a chat-opening read belongs to, or null for any other request.
+  // {chat, path} of a chat-opening read, or null for any other request.
   function openReadChat(input, init) {
     try {
       const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
@@ -15278,13 +15279,16 @@ _WINDOWS_FETCH_LANES_JS = r'''
       const path = url.pathname.replace(/\/+$/, '');
       const param = Object.prototype.hasOwnProperty.call(CHAT_OPEN_READS, path) ? CHAT_OPEN_READS[path] : '';
       if (!param || url.searchParams.has('event_kind')) return null;
-      return url.searchParams.get(param) || '';
+      return { chat: url.searchParams.get(param) || '', path };
     } catch (e) { return null; }
   }
   // Called by the page each time the chat on screen changes: proofs for any other chat leave the lane,
   // and the chat-opening reads of a chat the person has left are ended.
   window.__voolLaneShowChat = function (chatId) {
-    shownChat = String(chatId || '');
+    const next = String(chatId || '');
+    if (shownChat !== null && shownChat !== next) leftChats.add(shownChat);
+    leftChats.delete(next);
+    shownChat = next;
     openReads.forEach((read) => { if (read.chat !== shownChat) read.controller.abort(); });
     for (let i = waiting.length - 1; i >= 0; i--) {
       const job = waiting[i];
@@ -15331,9 +15335,16 @@ _WINDOWS_FETCH_LANES_JS = r'''
     if (!key) {
       // A chat-opening read for the chat on screen, with no signal of its own, can be ended when
       // the person moves on; every other request goes out exactly as asked.
-      const chat = openReadChat(input, init);
-      if (chat === null || shownChat === null || chat !== shownChat
-          || (init && init.signal) || (input && input.signal)) return send(input, init);
+      const opening = openReadChat(input, init);
+      if (opening === null || shownChat === null || (init && init.signal) || (input && input.signal)) return send(input, init);
+      const chat = opening.chat;
+      if (chat !== shownChat) {
+        // A history, pins or model selection read for a chat the person has left is the tail of
+        // an earlier open (its caller drops the answer), so it is answered at once as ended. A
+        // queue read for another chat is a background pump's, and any other chat's read goes out.
+        if (leftChats.has(chat) && opening.path !== '/api/chat/queue') return Promise.reject(abortError());
+        return send(input, init);
+      }
       const read = { chat, controller: new AbortController() };
       openReads.add(read);
       return send(input, Object.assign({}, init || {}, { signal: read.controller.signal }))
