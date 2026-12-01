@@ -34,6 +34,10 @@ STEP_MARKER = "You are executing one step of an explicit goal"
 
 @pytest.fixture(autouse=True)
 def _isolated_home(tmp_path, monkeypatch):
+    # The server binds core.web.api.runtime.run_agent when it is first imported. Import it here,
+    # before a test patches run_agent, so a patched agent never stays bound for later served tests.
+    import apps.vool_api_server
+
     # Per-test home AND per-test store: the session conftest points the default DB at a
     # shared session path, which would leak goals between tests. The same pattern
     # tests/test_goal_workflow.py uses, applied to the served rig.
