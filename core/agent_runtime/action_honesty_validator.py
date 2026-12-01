@@ -1494,7 +1494,10 @@ _WORK_PROMISE_RE = re.compile(
     # given."), unless the gerund is the subject of a statement about it ("Applying the patch needs the file path.")
     r"|(?:^|(?<=[.!?]\s))[\W_]*(?:applying|patching|editing|writing|updating|deleting|removing|moving|renaming|creating|"
     r"installing|running|executing|saving)\s+(?:the|that|this|your|those|these)\b"
-    r"(?![^.!?]*\b(?:needs?|requires?|is|are|was|were|would|will|can|could|means|takes|works|fails|should|must)\b)"
+    r"(?![^.!?]*\b(?:needs?|needed|requires?|required|is|are|was|were|would|will|can|could|should|must|might|may|"
+    r"means?|meant|takes?|took|works?|worked|fails?|failed|makes?|made|gives?|gave|helps?|helped|keeps?|kept|costs?|"
+    r"lasts?|lasted|saves?|saved|finished|ran|runs|went|goes|gets?|got|has|had|does|did|seems?|seemed|looks?|looked|"
+    r"matters?|mattered|depends?|happens?|happened|stays?|stayed|feels?|felt)\b)"
     r"|\bone\s+moment\s+while\s+i\b"
     r"|\bgive\s+me\s+a\s+(?:moment|sec(?:ond)?|minute)\b",
     re.IGNORECASE,
