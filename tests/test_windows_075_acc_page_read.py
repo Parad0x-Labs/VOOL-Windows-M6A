@@ -132,3 +132,86 @@ def test_on_windows_steves_r21_fetches_the_page_served(chat, machine, monkeypatc
     reply = talk.say(STEVE_R21, turn_id=f"turn-{uuid.uuid4().hex[:10]}")
     assert fetched == ["https://example.com"], reply
     assert "Example Domain" in reply and "cats" not in reply, reply
+
+
+class _Page:
+    """What urllib hands back for a fetched page: only the parts web.fetch reads."""
+
+    status = 200
+
+    def __init__(self, url: str) -> None:
+        self._url = url
+        self.headers = {"content-type": "text/plain; charset=utf-8"}
+
+    def __enter__(self) -> _Page:
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        return None
+
+    def geturl(self) -> str:
+        return self._url
+
+    def read(self, _limit: int = -1) -> bytes:
+        return PAGE_TEXT.encode("utf-8")
+
+    def close(self) -> None:
+        return None
+
+
+def _served_r21_switches(chat, machine, monkeypatch, *, web_lookups: bool, local_only: bool) -> tuple[str, list[str]]:
+    """Steve's R21 through /api/chat on Windows with the planner's split stubbed and the network below the one
+    outbound door replaced: every request for the page is recorded, so a refused fetch is one never opened."""
+    import urllib.error
+    import urllib.request
+
+    from core import policy_engine
+    from core.agent_runtime import turn_planner_hook
+    from core.memory_first_router import ModelExecutionDecision
+
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    talk = chat(machine["desktop"], model_says="It says the page is about cats.")
+    opened: list[str] = []
+
+    def urlopen(request: Any, *_args: Any, **_kwargs: Any) -> _Page:
+        url = str(getattr(request, "full_url", request))
+        if "example.com" not in url:  # the runtime's own background reads (local model list, prices) stay offline
+            raise urllib.error.URLError("offline in this test")
+        opened.append(url)
+        return _Page(url)
+
+    def resolve(**_kwargs: Any) -> ModelExecutionDecision:
+        talk.model_rounds += 1
+        return ModelExecutionDecision(
+            source="model", task_hash=f"t{talk.model_rounds}", provider_id="ollama-local:test",
+            provider_name="ollama-local", model_name="test", output_text="It says the page is about cats.",
+            confidence=0.9, trust_score=0.9, used_model=True,
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(policy_engine, "allow_web_fallback", lambda: web_lookups)
+    monkeypatch.setattr(policy_engine, "local_only_mode", lambda: local_only)
+    monkeypatch.setattr(turn_planner_hook, "build_planner_ask_model", lambda *_a, **_k: lambda _s, user: _steve_split(user))
+    monkeypatch.setattr(talk.agent.memory_router, "resolve", resolve)
+    return talk.say(STEVE_R21, turn_id=f"turn-{uuid.uuid4().hex[:10]}"), opened
+
+
+def test_on_windows_steves_r21_with_web_lookups_on_opens_the_page_served(chat, machine, monkeypatch) -> None:
+    # the control for the two rows below: with the switches allowing it, the same stub is what the fetch opens
+    reply, opened = _served_r21_switches(chat, machine, monkeypatch, web_lookups=True, local_only=False)
+    assert opened == ["https://example.com"], reply
+    assert "Example Domain" in reply and "cats" not in reply, reply
+
+
+def test_on_windows_steves_r21_with_web_lookups_off_is_refused_and_not_fetched_served(chat, machine, monkeypatch) -> None:
+    reply, opened = _served_r21_switches(chat, machine, monkeypatch, web_lookups=False, local_only=False)
+    assert opened == [], reply
+    assert "Example Domain" not in reply and "cats" not in reply, reply
+    assert "did not open" in reply, reply
+
+
+def test_on_windows_steves_r21_in_local_only_is_refused_and_not_fetched_served(chat, machine, monkeypatch) -> None:
+    # Local Only with Web lookups left on: Local Only alone keeps the page closed
+    reply, opened = _served_r21_switches(chat, machine, monkeypatch, web_lookups=True, local_only=True)
+    assert opened == [], reply
+    assert "Example Domain" not in reply and "cats" not in reply, reply
