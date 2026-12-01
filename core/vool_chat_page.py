@@ -15227,12 +15227,17 @@ _WINDOWS_FETCH_LANES_JS = r'''
   const BACKGROUND = new Set(['/api/update/status', '/api/runtime/version', '/api/runtime/events',
     '/api/runtime/sessions', '/api/connections', '/api/chat/sessions', '/api/runtime/receipts',
     '/api/runtime/usage', '/api/windows/broker/status']);
-  // A background read gets LANE_CAP_MS on the network, so a hung one gives its slot back.
+  // A background read gets LANE_CAP_MS on the network, so a hung one gives its slot back. The
+  // sidebar's chat list is the exception: a slow answer (first start after an upgrade, a busy PC)
+  // must still arrive and paint, as it did before the lane. It runs one at a time and uncapped: a
+  // later read (after a turn, a rename, a reconnect) waits in the lane until the one out answers,
+  // identical waiting reads share one request, and so the list never holds more than one slot.
   // The page writes nothing to the browser console (tests/test_bug_report_chat_ui.py, requirement 9).
   const MAX_BACKGROUND = 2, LANE_CAP_MS = 10000;
+  const ONE_AT_A_TIME = new Set(['/api/chat/sessions']);
   const waiting = [];
   const queuedShare = new Map();   // url -> the answer of a read without a signal, while it waits
-  let active = 0;
+  let active = 0, listOut = false;
   function backgroundKey(input, init) {
     try {
       const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
@@ -15244,20 +15249,27 @@ _WINDOWS_FETCH_LANES_JS = r'''
     } catch (e) {}
     return '';
   }
+  function oneAtATime(key) {
+    try { return ONE_AT_A_TIME.has(new URL(key).pathname.replace(/\/+$/, '')); } catch (e) { return false; }
+  }
   function pump() {
-    while (active < MAX_BACKGROUND && waiting.length) {
-      const job = waiting.shift();
+    while (active < MAX_BACKGROUND) {
+      const at = waiting.findIndex((queued) => !(listOut && queued.listRead));
+      if (at < 0) break;
+      const job = waiting.splice(at, 1)[0];
       if (queuedShare.get(job.key) === job.shared) queuedShare.delete(job.key);   // in flight: no new sharers
       active++;
       // The read's own controller, tied to the caller's signal, so the cap can end it.
       const controller = new AbortController();
       const onAbort = () => controller.abort();
       if (job.signal) job.signal.addEventListener('abort', onAbort, { once: true });
-      const cap = setTimeout(() => controller.abort(), LANE_CAP_MS);
+      if (job.listRead) listOut = true;
+      const cap = job.listRead ? 0 : setTimeout(() => controller.abort(), LANE_CAP_MS);
       const init = Object.assign({}, job.init || {}, { signal: controller.signal });
       send(job.input, init).then(job.resolve, job.reject)
         .finally(() => {
           clearTimeout(cap);
+          if (job.listRead) listOut = false;
           if (job.signal) job.signal.removeEventListener('abort', onAbort);
           active--;
           pump();
@@ -15278,7 +15290,7 @@ _WINDOWS_FETCH_LANES_JS = r'''
     }
     let job;
     const base = new Promise((resolve, reject) => {
-      job = { key, input, init, signal, resolve, reject };
+      job = { key, input, init, signal, resolve, reject, listRead: oneAtATime(key) };
     });
     job.shared = base;
     if (!signal) queuedShare.set(key, base);
