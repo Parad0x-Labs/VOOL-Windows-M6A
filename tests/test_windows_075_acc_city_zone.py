@@ -33,14 +33,20 @@ def _expected(wall: datetime, zone: str) -> str:
 
 
 def test_on_windows_steves_vancouver_reminder_is_due_at_2_30_in_vancouver(monkeypatch) -> None:
+    # British Columbia has kept UTC-7 all year since 2026 (IANA tz 2026b, the Windows bundle's tzdata==2026.2), so
+    # 02:30 on 14 March 2027 is no skipped time there: it is 09:30 UTC
     monkeypatch.setattr(gate, "_IS_WINDOWS", True)
     resolution = _parse(STEVE_R16)
-    if not resolution.ok:  # an older tz database still has a spring-forward gap here: the parser then says so
-        assert "does not exist in America/Vancouver" in resolution.problem, resolution.problem
-        return
-    assert resolution.tz_name == "America/Vancouver"
-    assert resolution.due_at_utc == _expected(datetime(2027, 3, 14, 2, 30), "America/Vancouver")
-    assert resolution.due_at_utc != "2027-03-14T02:30:00+00:00", "never the UTC fallback"
+    assert resolution.ok, resolution.problem
+    assert (resolution.tz_name, resolution.due_at_utc) == ("America/Vancouver", "2027-03-14T09:30:00+00:00")
+    assert resolution.due_wall == "2027-03-14T02:30:00-07:00"
+
+
+def test_on_windows_an_ordinary_vancouver_time_is_saved_in_vancouver(monkeypatch) -> None:
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    resolution = _parse("remind me on 2027-07-05 at 7:15 AM Vancouver time to call the bank")
+    assert resolution.ok, resolution.problem
+    assert (resolution.tz_name, resolution.due_at_utc) == ("America/Vancouver", "2027-07-05T14:15:00+00:00")
 
 
 @pytest.mark.parametrize(("text", "zone", "wall"), [
