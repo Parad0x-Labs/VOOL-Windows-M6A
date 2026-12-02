@@ -96,9 +96,18 @@ def publish_memory_records_for_turn(source_context: dict[str, Any] | None) -> in
         # Withheld markers: the chat holds records about these speakers that the absence gate refused for this
         # facet. The marker carries the NAME only (summary is the name), so the records refusal can still say
         # "not mentioned in the records"; it is never a support row (grounding_publication skips withheld rows).
-        from core.context_retrieval import get_last_retrieval_telemetry
+        from core import generated_files
+        from core.context_retrieval import get_last_retrieval_telemetry, last_retrieval_withheld_any_speaker
 
-        for name in get_last_retrieval_telemetry().get("absence_gate_withheld_speakers") or ():
+        # Windows: a turn whose retrieval withheld no speaker (every turn that retrieved nothing, the
+        # brake among them) has no marker to add, so it does not wait for the memory fence to say so.
+        # The listing reads hold that fence for seconds at a time, and /freeze waited behind them for
+        # 17.9 s (Steve, 0.7.5 final5 C17). The names themselves are still read only once authorized.
+        if generated_files.host_is_windows() and not last_retrieval_withheld_any_speaker():
+            speakers: tuple = ()
+        else:
+            speakers = get_last_retrieval_telemetry().get("absence_gate_withheld_speakers") or ()
+        for name in speakers:
             if str(name or "").strip():
                 rows.append({"summary": str(name).strip(), "withheld_speaker": str(name).strip(), "withheld": True})
         return record_memory_records(source_context, entries=rows) if rows else 0
