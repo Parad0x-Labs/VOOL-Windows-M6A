@@ -301,8 +301,15 @@ def test_stopx402_is_not_treated_as_stopall(monkeypatch) -> None:
     assert state.policy.frozen is True
 
 
-def test_questions_and_unrelated_text_do_not_fire(monkeypatch) -> None:
+@pytest.mark.parametrize("windows", (False, True), ids=("off-windows", "windows"))
+def test_questions_and_unrelated_text_do_not_fire(monkeypatch, windows) -> None:
     # Full-string anchored: anything with extra words or a question falls through untouched.
+    # Windows (0.7.5 C18, Jesse's test-contract OK): "what does /stopx402 do" is answered from source there (the
+    # wallet freeze, lifted by /unfreeze) and still fires nothing: no save, no freeze. Every other phrase, and that
+    # one off Windows, falls through untouched. Both branches run on every OS through the gate's own seam.
+    from core import windows_write_gate
+
+    monkeypatch.setattr(windows_write_gate, "_IS_WINDOWS", windows)
     state = _State()
     _wire(monkeypatch, state)
     for phrase in (
@@ -314,7 +321,13 @@ def test_questions_and_unrelated_text_do_not_fire(monkeypatch) -> None:
         "hello",
         "",
     ):
-        assert _call(phrase) is None, f"should NOT have fired: {phrase!r}"
+        result = _call(phrase)
+        if windows and phrase == "what does /stopx402 do":
+            assert result is not None and result["intent"] == "vool_stopx402_control", phrase
+            assert "wallet freeze" in result["response"] and "/unfreeze" in result["response"]
+            assert "/startx402" not in result["response"]
+            continue
+        assert result is None, f"should NOT have fired: {phrase!r}"
     assert state.saves == 0  # never touched the policy
     assert limits.is_frozen() is False
 
