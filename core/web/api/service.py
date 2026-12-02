@@ -8094,6 +8094,13 @@ def _dispatch_post_inner(
 
     if normalized_path in {"/api/chat", "/v1/chat/completions"}:
         messages = list(body.get("messages", []) or [])
+        # Windows (0.7.5 C14): a very long whitespace run, in the new message or in the history the page sends
+        # back, is shortened before any scan reads it (core.windows_long_whitespace); off Windows unchanged.
+        from core import windows_long_whitespace
+
+        messages = windows_long_whitespace.bound_messages_on_windows(
+            messages, request_id=str(body.get("request_id") or "")
+        )
         client_history = normalize_chat_history_provider(messages)
         user_text = extract_user_message_provider(messages)
         if not user_text:

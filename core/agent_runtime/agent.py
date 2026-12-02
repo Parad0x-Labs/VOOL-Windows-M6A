@@ -1478,6 +1478,15 @@ class VoolAgent(
         session_id_override: str | None = None,
         source_context: dict[str, object] | None = None,
     ) -> dict:
+        # Windows (0.7.5 C14): every door that does not pass the /api/chat clamp -- a channel (Discord,
+        # Telegram), the standing coordinator, the CLI, a replayed or resumed request -- reaches the planner
+        # and the clause scans through here, so the same bound applies once more. Text the door already
+        # bounded is unchanged and not logged again. Off Windows unchanged (core.windows_long_whitespace).
+        from core import windows_long_whitespace
+
+        user_input = windows_long_whitespace.bound_on_windows(
+            user_input, request_id=str((source_context or {}).get("request_id") or "")
+        )
         # Put the request's per-turn autonomy override (Auto mode / the inline allow-controls) in
         # force for the whole turn, then always clear it -- so the approval gate honours it without
         # any caller threading it, and it never leaks into the next turn. See core.execution_gate.
