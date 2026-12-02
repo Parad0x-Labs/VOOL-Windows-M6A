@@ -159,17 +159,21 @@ class _Page:
         return None
 
 
-def _served_r21_switches(chat, machine, monkeypatch, *, web_lookups: bool, local_only: bool) -> tuple[str, list[str]]:
+def _served_r21_switches(
+    chat, machine, monkeypatch, *, web_lookups: bool, local_only: bool, windows: bool = True
+) -> tuple[str, list[str]]:
     """Steve's R21 through /api/chat on Windows with the planner's split stubbed and the network below the one
     outbound door replaced: every request for the page is recorded, so a refused fetch is one never opened."""
     import urllib.error
     import urllib.request
 
-    from core import policy_engine
+    from core import policy_engine, posix_tools
     from core.agent_runtime import turn_planner_hook
     from core.memory_first_router import ModelExecutionDecision
 
-    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    # Both Windows seams, as a real Windows process has them (each is os.name == "nt").
+    monkeypatch.setattr(gate, "_IS_WINDOWS", windows)
+    monkeypatch.setattr(posix_tools, "_IS_WINDOWS", windows)
     talk = chat(machine["desktop"], model_says="It says the page is about cats.")
     opened: list[str] = []
 
@@ -203,11 +207,21 @@ def test_on_windows_steves_r21_with_web_lookups_on_opens_the_page_served(chat, m
     assert "Example Domain" in reply and "cats" not in reply, reply
 
 
-def test_on_windows_steves_r21_with_web_lookups_off_is_refused_and_not_fetched_served(chat, machine, monkeypatch) -> None:
-    reply, opened = _served_r21_switches(chat, machine, monkeypatch, web_lookups=False, local_only=False)
+@pytest.mark.parametrize("windows", [True, False], ids=["windows", "off-windows"])
+def test_on_windows_steves_r21_with_web_lookups_off_is_refused_and_not_fetched_served(
+    chat, machine, monkeypatch, windows
+) -> None:
+    reply, opened = _served_r21_switches(chat, machine, monkeypatch, web_lookups=False, local_only=False, windows=windows)
     assert opened == [], reply
     assert "Example Domain" not in reply and "cats" not in reply, reply
-    assert "did not open" in reply, reply
+    if windows:
+        # C12: on Windows the URL lane's own reason is kept and names the switch.
+        assert reply == (
+            "Web access is switched off on this runtime, so VOOL leaves `https://example.com` unread. "
+            "That is a policy setting, not a problem with the page."
+        ), reply
+    else:
+        assert "did not open" in reply, reply  # Mac's words, as Mac ships them
 
 
 def test_on_windows_steves_r21_in_local_only_is_refused_and_not_fetched_served(chat, machine, monkeypatch) -> None:
