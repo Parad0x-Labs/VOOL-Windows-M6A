@@ -819,6 +819,14 @@ def _open_memory_for_runtime(runtime_home: str | None) -> VoolMemory | None:
     return _open_memory()
 
 
+def _last_retrieval_withheld_any_speaker() -> bool:
+    """Whether this context's retrieval telemetry names any withheld speaker, without reading a name.
+
+    Only a yes or no: the names are served by ``get_last_retrieval_telemetry`` after the revocation
+    authority has passed them. A no needs no authority, because there is nothing to withhold."""
+    return bool(dict(_CAPSULE_TELEMETRY.get() or {}).get("absence_gate_withheld_speakers"))
+
+
 def get_last_retrieval_telemetry() -> dict[str, object]:
     from core.memory.revocation import authorize_payload
 
