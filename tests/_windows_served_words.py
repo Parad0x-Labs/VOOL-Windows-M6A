@@ -135,9 +135,22 @@ def as_the_mac_page(page: str, host: str = "win32") -> str:
         pairs += SHORTCUT_WORDS
     if host == "win32":
         page = _without_windows_page_lanes(page)
+        page = _without_windows_wallet_review(page)
         pairs += PAYMENT_UPDATE_WORDS
     for mac_text, windows_text in pairs:
         page = page.replace(windows_text, mac_text)
+    return page
+
+
+def _without_windows_wallet_review(page: str) -> str:
+    """``page`` with the Windows wallet review's sending line (0.7.5 C22, core.wallet_fragment._WINDOWS_SHEET_FIXES: the
+    `approving` flag and green "PIN accepted, sending payment.") and its one green CSS rule put back to the Mac page,
+    each exactly once."""
+    from core import wallet_fragment as wallet
+
+    page = page.replace(wallet._WALLET_CSS + wallet._WINDOWS_SHEET_CSS, wallet._WALLET_CSS, 1)
+    for mac, windows in wallet._WINDOWS_SHEET_FIXES:
+        page = page.replace(windows, mac, 1)
     return page
 
 
