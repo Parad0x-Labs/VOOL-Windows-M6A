@@ -117,17 +117,37 @@ def is_brake_command(user_text: str) -> bool:
 # matches: a longer message that mentions the command reaches the ordinary lanes as before.
 _BRAKE_QUESTION_RE = re.compile(
     r"^\s*(?:what\s+(?:does|do|is|will|would)|what's|whats|explain|describe|tell\s+me\s+(?:about|what)|how\s+does)\s+"
-    r"(?:the\s+)?(?:/stop[\s_-]?x402|stop[\s_-]?x402|/freeze)(?:\s+(?:command|do|does|mean|work|actually\s+do))*"
+    r"(?:the\s+)?(?P<command>/stop[\s_-]?x402|stop[\s_-]?x402|/unfreeze|/start[\s_-]?x402|start[\s_-]?x402|/freeze)"
+    r"(?:\s+(?:command|do|does|mean|work|actually\s+do))*"
     r"\s*[?.!]*(?:\s*(?:please\s+)?(?:do\s+not|don't|dont)\s+(?:execute|run|do)\s+it\s*[.!]*)?\s*$",
     re.IGNORECASE,
 )
 _BRAKE_QUESTION_MAX_CHARS = 80
+#: Windows (0.7.5 C17(b), Steve final5): "what does /unfreeze do?" got an invented answer about locked files after
+#: 3.6 min. The lifting commands are answered from source the same way; the words follow the /startx402 branch below.
+_UNFREEZE_ANSWER_WINDOWS = (
+    "`/unfreeze` (or `/startx402`) lifts the wallet freeze, so payments can go through again. It works only in VOOL "
+    "on this PC, and only after you approve the Windows prompt it opens; if you decline, payments stay frozen. Your "
+    "per-payment and daily/weekly caps still apply, and each payment still needs your OK at an approval prompt."
+)
+
+
+def brake_question_command(user_text: str) -> str:
+    """"freeze" or "unfreeze" for a short question asking what a brake command does (/stopx402, /freeze; /unfreeze,
+    /startx402); "" otherwise. Never anything for the command itself."""
+    text = str(user_text or "")
+    if len(text) > _BRAKE_QUESTION_MAX_CHARS or is_brake_command(text):
+        return ""
+    match = _BRAKE_QUESTION_RE.match(text)
+    if match is None:
+        return ""
+    command = match.group("command").lower()
+    return "unfreeze" if ("unfreeze" in command or "start" in command) else "freeze"
 
 
 def is_brake_question(user_text: str) -> bool:
-    """True for a short question asking what /stopx402 (or /freeze) does. Never true for the command itself."""
-    text = str(user_text or "")
-    return len(text) <= _BRAKE_QUESTION_MAX_CHARS and bool(_BRAKE_QUESTION_RE.match(text)) and not is_brake_command(text)
+    """True for a short question asking what a brake command does. Never true for the command itself."""
+    return bool(brake_question_command(user_text))
 
 
 def _on_windows() -> bool:
@@ -395,10 +415,14 @@ def maybe_handle_agent_brake(
             intent="agent_brake_start",
         )
 
-    if _on_windows() and is_brake_question(text):
+    asked = brake_question_command(text) if _on_windows() else ""
+    if asked == "freeze":
         # Answers only; nothing is frozen or lifted. The wording is the grounded Windows answer, kept in one place.
         from core.web0_project_grounding import _stopx402_control_answer
 
         return _response(_stopx402_control_answer(), intent="vool_stopx402_control")
+    if asked == "unfreeze":
+        # Answers only: no consent prompt opens and nothing is lifted.
+        return _response(_UNFREEZE_ANSWER_WINDOWS, intent="vool_unfreeze_control")
 
     return None
