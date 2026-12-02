@@ -819,7 +819,7 @@ def _open_memory_for_runtime(runtime_home: str | None) -> VoolMemory | None:
     return _open_memory()
 
 
-def last_retrieval_withheld_any_speaker() -> bool:
+def _last_retrieval_withheld_any_speaker() -> bool:
     """Whether this context's retrieval telemetry names any withheld speaker, without reading a name.
 
     Only a yes or no: the names are served by ``get_last_retrieval_telemetry`` after the revocation

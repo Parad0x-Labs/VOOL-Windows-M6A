@@ -97,13 +97,13 @@ def publish_memory_records_for_turn(source_context: dict[str, Any] | None) -> in
         # facet. The marker carries the NAME only (summary is the name), so the records refusal can still say
         # "not mentioned in the records"; it is never a support row (grounding_publication skips withheld rows).
         from core import generated_files
-        from core.context_retrieval import get_last_retrieval_telemetry, last_retrieval_withheld_any_speaker
+        from core.context_retrieval import _last_retrieval_withheld_any_speaker, get_last_retrieval_telemetry
 
         # Windows: a turn whose retrieval withheld no speaker (every turn that retrieved nothing, the
         # brake among them) has no marker to add, so it does not wait for the memory fence to say so.
         # The listing reads hold that fence for seconds at a time, and /freeze waited behind them for
         # 17.9 s (Steve, 0.7.5 final5 C17). The names themselves are still read only once authorized.
-        if generated_files.host_is_windows() and not last_retrieval_withheld_any_speaker():
+        if generated_files.host_is_windows() and not _last_retrieval_withheld_any_speaker():
             speakers: tuple = ()
         else:
             speakers = get_last_retrieval_telemetry().get("absence_gate_withheld_speakers") or ()
