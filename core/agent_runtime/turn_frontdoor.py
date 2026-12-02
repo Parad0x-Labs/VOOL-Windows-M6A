@@ -2317,6 +2317,20 @@ def handle_turn_frontdoor(
         if contact_pick is not None:
             return {"result": contact_pick}
 
+    # Windows (0.7.5 C21 partial, Steve final5): a plain send request whose recipient matches several saved contacts
+    # asks which one here, before the model, which once called a file tool for it instead. Nothing is proposed.
+    if not action_forbidden:
+        from core.agent_runtime.fast_paths_wallet_which_one import maybe_ask_which_contact
+
+        which_one = maybe_ask_which_contact(
+            agent,
+            effective_input,
+            session_id=session_id,
+            source_context=source_context,
+        )
+        if which_one is not None:
+            return {"result": which_one}
+
     # The same on Windows for Apple Calendar, the Skill Codex and VOOL Drop, none of which runs there in
     # 0.7.2: the model had no tool for them and answered in prose (measured on Steve, 14 Nov).
     from core.agent_runtime.fast_paths_windows_unavailable import maybe_refuse_windows_unavailable
