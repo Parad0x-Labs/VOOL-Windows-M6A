@@ -374,8 +374,21 @@ def hwnd_for(pywebview_window, timeout: float = 0.0) -> int | None:
 
     pywebview builds the form on its GUI thread and the bridge that asks for the pet runs on a
     worker thread, so the form may not exist yet when ``create_window`` returns: wait for it.
+
+    ``native.Handle`` is read only once pywebview has set ``events.before_show``. pywebview sets
+    ``window.native`` before the form's own thread first reads its handle; a read from this thread
+    in that gap makes WinForms create the window on THIS thread (a default 300x300 form with no
+    message loop), and the form never shows: Steve, 0.7.5 final5, "runtime ready" then no
+    "main window shown" until the supervisor's 91 s restart, on the desktop and the VM.
     """
     deadline = time.monotonic() + max(0.0, timeout)
+    before_show = getattr(getattr(pywebview_window, "events", None), "before_show", None)
+    if before_show is not None and hasattr(before_show, "wait"):
+        try:
+            if not before_show.wait(max(0.0, timeout)):
+                return None   # the form's own thread has not made its handle yet: never make it here
+        except Exception:
+            return None
     while True:
         native = getattr(pywebview_window, "native", None)
         handle = getattr(native, "Handle", None) if native is not None else None
