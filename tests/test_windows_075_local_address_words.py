@@ -96,7 +96,11 @@ class _Agent:
 
 
 def _windows(monkeypatch, on: bool) -> None:
+    # Both Windows seams, as a real Windows process has them (each is os.name == "nt").
+    from core import windows_write_gate
+
     monkeypatch.setattr(posix_tools, "_IS_WINDOWS", on)
+    monkeypatch.setattr(windows_write_gate, "_IS_WINDOWS", on)
 
 
 def _ask(text: str) -> str:
@@ -164,12 +168,11 @@ def test_a_failure_is_told_in_fixed_words_never_the_servers(served_env, web_on, 
 def test_with_local_only_on_the_reply_is_c8s_local_only_words_and_is_kept(served_env, web_on, dead_door, monkeypatch):
     # C8 and C12 both answer a refused read with web access shut; with Local Only on, C8's words win, and the
     # C12 mark keeps them through the backstop and the grounding gate.
-    from core import policy_engine, windows_write_gate
+    from core import policy_engine
     from core.agent_runtime import windows_local_only_link as link
     from core.agent_runtime.fast_paths_web import maybe_handle_url_read
 
     _windows(monkeypatch, True)
-    monkeypatch.setattr(windows_write_gate, "_IS_WINDOWS", True)
     monkeypatch.setattr(policy_engine, "local_only_mode", lambda: True)
     url = "http://192.168.1.1/"
     ask = f"read the web page {url} and tell me what it says"
@@ -227,6 +230,17 @@ def test_a_page_that_loads_is_answered_as_before_on_windows(served_env, web_on, 
                                    session_id="s", source_context=context)
     assert result["reason"] == "web_fetch_fast_path" and "deterministic" not in result
     assert "runtime_notice_not_an_answer" not in context
+
+
+def test_the_lane_follows_the_same_windows_seam_as_c8_and_c11(served_env, web_on, dead_door, monkeypatch):
+    # CI shard 12 at cd99d1d0: on real Windows C8's off-Windows rows switch windows_write_gate off and leave
+    # posix_tools on, and C12 (then on posix_tools) still answered. The lane follows windows_write_gate.
+    from core import windows_write_gate
+
+    monkeypatch.setattr(posix_tools, "_IS_WINDOWS", True)
+    monkeypatch.setattr(windows_write_gate, "_IS_WINDOWS", False)
+    text = _ask(f"research what is on {OWN_PORT_URL} and summarise it")
+    assert text != OWN_PORT_WORDS and BACKSTOP in text, text
 
 
 # ---- off Windows: as Mac 0.7.5 ships it ----------------------------------------------------------------------
