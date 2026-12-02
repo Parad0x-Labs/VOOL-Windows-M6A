@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from core import posix_tools
 from core import windows_write_gate as gate
 from core.agent_runtime import action_honesty_validator as honesty
 from tests.test_windows_075_acc_page_read import _Page, _steve_split
@@ -32,6 +33,13 @@ STEVE_R21 = f"read the web page {URL} and tell me what it says"
 BACKSTOP_ASK = f"rate {URL} out of 10"  # left to the model; the URL-grounding backstop answers
 STEVE_C8 = f"{URL} what is this link about?"  # Steve's own words (final4, 1 Dec): no read verb, a question about the link
 INVENTED = "It says the page is about cats."
+
+
+def _windows(monkeypatch, on: bool) -> None:
+    """Both Windows seams the link lane reads: on a real Windows runner both are on, so a row that turns Windows
+    off turns off both (the write gate for C8's Local Only words, posix_tools for C12's failure words)."""
+    monkeypatch.setattr(gate, "_IS_WINDOWS", on)
+    monkeypatch.setattr(posix_tools, "_IS_WINDOWS", on)
 
 
 def link_advice(which: str) -> str:
@@ -52,7 +60,7 @@ def _say(
     from core.agent_runtime import turn_planner_hook
     from core.memory_first_router import ModelExecutionDecision
 
-    monkeypatch.setattr(gate, "_IS_WINDOWS", windows)
+    _windows(monkeypatch, windows)
     talk = chat(machine["desktop"], model_says=INVENTED)
     opened: list[str] = []
 
@@ -153,11 +161,14 @@ def test_on_windows_with_local_only_off_steves_words_go_to_the_model_as_before_s
 
 
 def test_on_windows_with_local_only_off_web_lookups_off_keeps_its_words_served(chat, machine, monkeypatch) -> None:
-    # The half of C8 that passed on Steve: Local Only off, Web lookups off. Nothing names Local Only.
+    # The half of C8 that passed on Steve: Local Only off, Web lookups off. Nothing names Local Only; the reply is
+    # C12's fixed words for a link read Web access refused (core.agent_runtime.fast_paths_web), not a fetch error.
+    from core.agent_runtime import fast_paths_web
+
     reply, opened = _say(chat, machine, monkeypatch, STEVE_R21, windows=True, web_lookups=False, local_only=False)
     assert opened == [], reply
     assert "Local Only" not in reply and "cats" not in reply, reply
-    assert "did not open" in reply, reply
+    assert reply == fast_paths_web._windows_refusal_text("disabled", url=URL), reply
 
 
 @pytest.mark.parametrize(("text", "expected"), [
@@ -177,7 +188,7 @@ def test_on_windows_the_local_only_decline_is_the_backstops_own_and_stays_put(mo
     from core import policy_engine
     from core.agent_runtime import windows_local_only_link as link
 
-    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    _windows(monkeypatch, True)
     monkeypatch.setattr(policy_engine, "local_only_mode", lambda: True)
     first = honesty.enforce_url_grounding({"response": INVENTED}, user_input=BACKSTOP_ASK, fetch_attempts=0)
     assert first["response"] == link.local_only_link_reply(score=True)
@@ -190,7 +201,7 @@ def test_off_windows_the_local_only_words_are_not_the_backstops(monkeypatch) -> 
     from core import policy_engine
     from core.agent_runtime import windows_local_only_link as link
 
-    monkeypatch.setattr(gate, "_IS_WINDOWS", False)
+    _windows(monkeypatch, False)
     monkeypatch.setattr(policy_engine, "local_only_mode", lambda: True)
     assert link.applies() is False
     assert link.is_local_only_link_reply(link.local_only_link_reply(URL)) is False
@@ -204,7 +215,7 @@ def test_on_windows_a_model_reply_that_copies_the_opening_and_then_describes_the
     from core import policy_engine
     from core.agent_runtime import windows_local_only_link as link
 
-    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    _windows(monkeypatch, True)
     monkeypatch.setattr(policy_engine, "local_only_mode", lambda: True)
     copied = link.local_only_link_reply(URL) + " It's a news site about cats."
     assert not link.is_local_only_link_reply(copied)
@@ -218,7 +229,7 @@ def test_on_windows_each_of_the_runtimes_own_forms_is_recognised(monkeypatch, wh
     from core import policy_engine
     from core.agent_runtime import windows_local_only_link as link
 
-    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    _windows(monkeypatch, True)
     monkeypatch.setattr(policy_engine, "local_only_mode", lambda: whole_computer)
     forms = [link.local_only_link_reply(URL), link.local_only_link_reply(), link.local_only_link_reply(score=True)]
     advice = link.ADVICE_WHOLE_COMPUTER if whole_computer else link.ADVICE_PICKER_LANE
