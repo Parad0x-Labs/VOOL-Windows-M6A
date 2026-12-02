@@ -197,7 +197,8 @@ def test_steves_gap_becomes_one_space() -> None:
     ("a\n" + " " * 33 + "\nb", "a\n\nb"),
     ("a" + "\t" * 33 + "b", "a b"),
     ("a" + "\u00a0" * 40 + "b", "a b"),
-])
+], ids=["40k-newlines", "20-space-newline-space", "newline-33-spaces-newline", "33-tabs", "40-nbsp"])
+# short ids: the node id goes into PYTEST_CURRENT_TEST, and Windows refuses an environment value over 32,767 characters
 def test_a_long_run_keeps_its_line_breaks_and_nothing_else(text, expected) -> None:
     assert bounding.bounded(text)[0] == expected
 
