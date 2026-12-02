@@ -303,9 +303,11 @@ def maybe_handle_url_read(
     # so it is marked as a runtime notice and kept, in fixed words only (see _WINDOWS_FETCH_REASONS). C8's Local
     # Only reply above is kept as it is, and marked too. What is fetched or refused is unchanged: the owner's
     # typed local link still opens, as on Mac (Jesse, 1 Dec). Off Windows the result is built exactly as before.
-    from core import posix_tools
+    # The same Windows seam as C8 and C11 in this function (windows_write_gate; posix_tools reads the same
+    # os.name, but a test that switches one seam must switch the whole lane).
+    from core import windows_write_gate
 
-    windows_failure = posix_tools.active() and not ok and status not in {"pending_approval", "cancelled"}
+    windows_failure = windows_write_gate.active() and not ok and status not in {"pending_approval", "cancelled"}
     if windows_failure:
         if not local_only_reply:
             body = _windows_failure_text(status, observation=observation, url=url)
