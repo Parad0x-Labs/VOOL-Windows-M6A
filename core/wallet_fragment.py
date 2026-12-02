@@ -2917,14 +2917,33 @@ _WINDOWS_WORDING: tuple[tuple[str, str], ...] = (
 )
 
 
+#: 0.7.5 C22 (Steve, final5 at 63b29e79): an approve with a PIN took 4.3 to 4.9 s, and the status poll that ran meanwhile
+#: no longer listed the request as pending (the approval was already sending it), so the open preview turned red with
+#: "This request is no longer waiting for approval." while the payment went through. On Windows a request leaving the
+#: pending list while this preview's own approve is still in flight is that approve's doing: the preview says so in
+#: green, in Jesse's words ("PIN accepted, sending payment"), and the approve's answer then closes it on success or shows
+#: the server's own reason in red on failure. A request that leaves at any other time (cancelled, expired or approved
+#: elsewhere) still turns the preview red, as before.
+_WINDOWS_SHEET_FIXES: tuple[tuple[str, str], ...] = (
+    ("if (!row) { invalid = 'gone'; setState('This request is no longer waiting for approval.', true); gate(); return; }",
+     "if (!row) { if (busy && decisionStarted) { setState((quote.fields || {}).approval_method === 'password' ? "
+     "'Password accepted, sending payment.' : 'PIN accepted, sending payment.'); state.className = 'vw-msg ok'; "
+     "state.setAttribute('data-sending', 'true'); return; } invalid = 'gone'; "
+     "setState('This request is no longer waiting for approval.', true); gate(); return; }"),
+)
+#: The green the line above uses; served on Windows only, beside the swaps.
+_WINDOWS_SHEET_CSS = ".vw-msg.ok{color:#4ade80}"
+
+
 def render_wallet_fragment() -> str:
     vendor = _qr_vendor_js()
     source = _WALLET_JS
     if sys.platform == "win32":
-        for mac, windows in _WINDOWS_WORDING:
+        for mac, windows in _WINDOWS_WORDING + _WINDOWS_SHEET_FIXES:
             source = source.replace(mac, windows)
     js = source.replace(_QR_VENDOR_PLACEHOLDER, vendor) if vendor else source.replace(_QR_VENDOR_PLACEHOLDER, "")
-    return "<style>" + _WALLET_CSS + "</style><script>" + js + "</script>"
+    css = _WALLET_CSS + (_WINDOWS_SHEET_CSS if sys.platform == "win32" else "")
+    return "<style>" + css + "</style><script>" + js + "</script>"
 
 
 __all__ = ["render_wallet_fragment"]
