@@ -221,6 +221,26 @@ def test_inside_a_fenced_block_alignment_is_kept_and_only_an_absurd_run_is_short
     assert bounding.bounded(absurd)[0] == "```\na b\n```"
 
 
+def test_inside_a_fence_the_limit_is_128() -> None:
+    kept = "```\nx" + " " * bounding.FENCED_RUN_LIMIT + "y\n```"
+    assert bounding.FENCED_RUN_LIMIT == 128
+    assert bounding.bounded(kept) == (kept, 0, 0)
+    assert bounding.bounded("```\nx" + " " * (bounding.FENCED_RUN_LIMIT + 1) + "y\n```")[0] == "```\nx y\n```"
+
+
+def test_on_windows_a_fenced_paste_with_wide_gaps_is_answered_within_the_bound_served(chat, machine, monkeypatch) -> None:
+    # Code Integration's final5 note: gaps just under the old fenced limit (1024) would stall the turn again
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    monkeypatch.setattr(posix_tools, "_IS_WINDOWS", True)
+    talk = chat(machine["desktop"], model_says="That is a table.")
+    seen = _watch_the_slow_scan(monkeypatch)
+    pasted = "what is this?\n```\n" + ("col" + " " * 1000 + "val\n") * 5 + "```"
+    reply, elapsed = _post(talk, [{"role": "user", "content": pasted}])
+    assert reply.strip(), reply
+    assert all(run <= bounding.FENCED_RUN_LIMIT for run in seen), seen
+    assert elapsed < WALL_CLOCK_BOUND_S, f"{elapsed:.1f} s"
+
+
 def test_an_unclosed_fence_runs_to_the_end() -> None:
     text = "see:\n```\ncol1" + " " * 50 + "col2"
     assert bounding.bounded(text) == (text, 0, 0)
