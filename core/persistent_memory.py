@@ -1271,6 +1271,20 @@ def append_conversation_event(
         response_class=response_class,
         access_policy=access_policy,
     )
+    _turn_row_written(session_id, _current_request_lineage())
+
+
+def _turn_row_written(session_id: str, request_id: str) -> None:
+    """Windows (0.7.5 C22): a payment that settled while the turn proposing it was still running gets its update line
+    now, after that turn's reply (core/wallet/payment_reply_updates.py turn_written). Never raises."""
+    if not request_id:
+        return
+    try:
+        from core.wallet import payment_reply_updates
+
+        payment_reply_updates.turn_written(str(session_id or ""), str(request_id))
+    except Exception:
+        pass
 
 
 def open_transcript_commit_boundary(request_id: str) -> None:
@@ -1641,6 +1655,8 @@ def _write_staged_row(
         )
     except Exception:
         logging.getLogger(__name__).exception("staged transcript row could not be written")
+        return
+    _turn_row_written(str(row.get("session_id") or ""), str(row.get("request_id") or ""))
 
 
 def _write_conversation_event(
