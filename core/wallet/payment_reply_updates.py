@@ -121,13 +121,17 @@ def remember_proposed(proposal_id: str, source_context: Any) -> bool:
     try:
         if not _windows() or not isinstance(source_context, dict):
             return False
-        return remember(proposal_id, str(source_context.get("runtime_session_id") or source_context.get("session_id") or ""))
+        from core.persistent_memory import _current_request_lineage
+
+        return remember(proposal_id, str(source_context.get("runtime_session_id") or source_context.get("session_id") or ""),
+                        request_id=_current_request_lineage())
     except Exception:
         return False
 
 
-def remember(proposal_id: str, session_id: str) -> bool:
-    """On Windows, keep that `proposal_id` was proposed in chat `session_id`; True when it was kept."""
+def remember(proposal_id: str, session_id: str, *, request_id: str = "") -> bool:
+    """On Windows, keep that `proposal_id` was proposed in chat `session_id`, by the turn of `request_id` when one is
+    bound; True when it was kept."""
     pid, sid = str(proposal_id or "").strip(), str(session_id or "").strip()
     if not _windows() or not pid or not sid or _private(sid):
         return False
@@ -137,7 +141,8 @@ def remember(proposal_id: str, session_id: str) -> bool:
             return False
         if pid in links:  # the same proposal asked about again keeps its first chat and any line already written
             return False
-        links[pid] = {"session_id": sid, "at": time.time(), "posted": ""}
+        links[pid] = {"session_id": sid, "at": time.time(), "posted": "", "request_id": str(request_id or ""),
+                      "turn_written": False}
         _save(links)
     return True
 
@@ -171,7 +176,7 @@ def settled(proposal_id: str, state: str, *, tx_id: str = "") -> bool:
 
 
 def _settled(pid: str, state: str, *, tx_id: str) -> bool:
-    from core.wallet import proposals, transfers
+    from core.wallet import transfers
 
     if not _windows() or not pid or state not in (transfers.STATE_CONFIRMED, transfers.STATE_FAILED_ON_CHAIN):
         return False
@@ -181,8 +186,59 @@ def _settled(pid: str, state: str, *, tx_id: str) -> bool:
         if links is None or link is None or link.get("posted"):
             return False
         sid = str(link.get("session_id") or "")
+        if link.get("request_id") and not link.get("turn_written"):
+            # Steve, 0.7.5 C22 (final5): approved and confirmed while the proposing turn was still running, the chat
+            # held no line yet, so it read as gone and the update was never written. The line waits for that turn's
+            # reply (turn_written) and lands after it.
+            link["settled"] = {"state": state, "tx_id": tx_id}
+            _save(links)
+            return False
         link["posted"] = state  # marked before the write: a line is written at most once, never twice
         _save(links)
+    return _post(pid, sid, state, tx_id=tx_id)
+
+
+def turn_written(session_id: str, request_id: str) -> int:
+    """On Windows, after a turn's row is written: the proposals that turn made are past their reply, and an update that
+    settled meanwhile is written now, once. Returns how many lines were written. Never raises."""
+    try:
+        return _turn_written(str(session_id or "").strip(), str(request_id or "").strip())
+    except Exception:
+        return 0
+
+
+def _turn_written(sid: str, rid: str) -> int:
+    if not _windows() or not sid or not rid or not _path().exists():
+        return 0
+    due: list[tuple[str, str, str]] = []
+    with _locked():
+        links = _load()
+        if not links:
+            return 0
+        changed = False
+        for pid, link in links.items():
+            if str(link.get("session_id") or "") != sid:
+                continue
+            if link.get("request_id") == rid and not link.get("turn_written"):
+                link["turn_written"] = True
+                changed = True
+            elif not link.get("turn_written") and not isinstance(link.get("settled"), dict):
+                continue
+            # A later turn's row in the same chat also releases a line held for a turn that never wrote one (a turn
+            # that failed or was stopped): the chat is there, and the payment's outcome is still owed to it.
+            settled_meanwhile = link.get("settled") if isinstance(link.get("settled"), dict) else None
+            if settled_meanwhile and not link.get("posted"):
+                changed = True
+                link["posted"] = str(settled_meanwhile.get("state") or "")
+                due.append((pid, link["posted"], str(settled_meanwhile.get("tx_id") or "")))
+        if changed:
+            _save(links)
+    return sum(1 for pid, state, tx_id in due if _post(pid, sid, state, tx_id=tx_id))
+
+
+def _post(pid: str, sid: str, state: str, *, tx_id: str) -> bool:
+    from core.wallet import proposals
+
     proposal = proposals.get_proposal(pid)
     if proposal is None or not sid or _private(sid) or _gone(sid):
         return False
@@ -195,4 +251,4 @@ def _settled(pid: str, state: str, *, tx_id: str) -> bool:
                                                 artifact={"proposal_id": pid, "state": state}))
 
 
-__all__ = ["ARTIFACT_KIND", "MAX_LINKS", "remember", "remember_proposed", "settled", "update_text"]
+__all__ = ["ARTIFACT_KIND", "MAX_LINKS", "remember", "remember_proposed", "settled", "turn_written", "update_text"]

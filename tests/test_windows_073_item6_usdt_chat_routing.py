@@ -143,7 +143,9 @@ def test_send_testy_1_usdt_seats_the_wallet_and_proposes_1_usdt_in_its_own_units
     assert len(pending) == 1, reply
     proposal = pending[0]
     assert (proposal.asset, int(proposal.amount_minor), proposal.network, proposal.destination.lower()) == ("USDT", 1_000_000, ETHEREUM, TESTY.lower()), proposal
-    assert "1000000 USDT" in reply and "Testy" in reply and COPIED_CARD_SENTENCE not in reply, reply
+    # Windows (0.7.5 C20, Jesse's test-contract OK): the amount in its coin, the chain named once, never minor units.
+    assert "1 USDT to Testy" in reply and COPIED_CARD_SENTENCE not in reply, reply
+    assert "minor units" not in reply and "1000000" not in reply and "on Ethereum on Ethereum" not in reply, reply
 
     # the review sheet the owner approves on: the same quote the Crypto page's Send form opens
     fields = quotes.mint_quote(proposal.proposal_id)["fields"]
