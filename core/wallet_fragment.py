@@ -2925,8 +2925,16 @@ _WINDOWS_WORDING: tuple[tuple[str, str], ...] = (
 #: the server's own reason in red on failure. A request that leaves at any other time (cancelled, expired or approved
 #: elsewhere) still turns the preview red, as before.
 _WINDOWS_SHEET_FIXES: tuple[tuple[str, str], ...] = (
+    # `approving` is true only while this review's own approve request is open: a Refresh (which also sets busy) or a
+    # cancel never counts, and a failed approve clears it, so a payment that failed is never called "sending".
+    ("var quote = null, invalid = '', busy = false, closed = false, decisionStarted = false;",
+     "var quote = null, invalid = '', busy = false, closed = false, decisionStarted = false, approving = false;"),
+    ("    postJson('/api/wallet/approve', body).then(function(res){\n      busy = false; body = null;",
+     "    approving = true;\n    postJson('/api/wallet/approve', body).then(function(res){\n      approving = false; busy = false; body = null;"),
+    ("}).catch(function(){ busy = false; body = null; setState('The approval request did not complete.', true); gate(); });",
+     "}).catch(function(){ approving = false; busy = false; body = null; setState('The approval request did not complete.', true); gate(); });"),
     ("if (!row) { invalid = 'gone'; setState('This request is no longer waiting for approval.', true); gate(); return; }",
-     "if (!row) { if (busy && decisionStarted) { setState((quote.fields || {}).approval_method === 'password' ? "
+     "if (!row) { if (approving) { setState((quote.fields || {}).approval_method === 'password' ? "
      "'Password accepted, sending payment.' : 'PIN accepted, sending payment.'); state.className = 'vw-msg ok'; "
      "state.setAttribute('data-sending', 'true'); return; } invalid = 'gone'; "
      "setState('This request is no longer waiting for approval.', true); gate(); return; }"),
