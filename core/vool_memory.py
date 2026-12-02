@@ -370,10 +370,24 @@ class VoolMemory:
         # upgrade). Carry each node's OWN agent_id so a multi-agent DB opened by
         # one agent does not mis-attribute other agents' rows to the opener
         # (which would leak them into the opener's BM25 leg).
+        # Windows (0.7.5, Bug Hunting's final5 slow-turn RCA): the two backfill checks below ran a correlated
+        # NOT EXISTS against an FTS5 table whose id column is UNINDEXED, so each check scanned the whole FTS
+        # table once per row (4.2 s at 8,000 occurrences). They run on EVERY open, and a turn opens this store
+        # about 200 times. NOT IN reads the id list once. The rows are the same: a NULL id is kept by the
+        # IS NULL arm (NOT EXISTS keeps it because `f.id = NULL` never holds), and the list leaves NULL out so
+        # NOT IN never turns NULL. Off Windows the queries are as Mac ships them.
+        from core import windows_write_gate
+
+        linear_backfill = windows_write_gate.active()
         try:
             missing = self._conn.execute(
                 "SELECT node_id, agent_id, content, keywords FROM memory_nodes n "
-                "WHERE NOT EXISTS (SELECT 1 FROM memory_fts f WHERE f.node_id = n.node_id)"
+                + (
+                    "WHERE n.node_id IS NULL OR n.node_id NOT IN "
+                    "(SELECT node_id FROM memory_fts WHERE node_id IS NOT NULL)"
+                    if linear_backfill
+                    else "WHERE NOT EXISTS (SELECT 1 FROM memory_fts f WHERE f.node_id = n.node_id)"
+                )
             ).fetchall()
             for row in missing:
                 self._conn.execute(
@@ -389,8 +403,13 @@ class VoolMemory:
             missing_occ = self._conn.execute(
                 "SELECT o.occurrence_id, o.body FROM source_occurrences o "
                 "WHERE o.status = 'active' AND o.body != '' "
-                "AND NOT EXISTS (SELECT 1 FROM source_fts f "
-                "                WHERE f.occurrence_id = o.occurrence_id)"
+                + (
+                    "AND (o.occurrence_id IS NULL OR o.occurrence_id NOT IN "
+                    "(SELECT occurrence_id FROM source_fts WHERE occurrence_id IS NOT NULL))"
+                    if linear_backfill
+                    else "AND NOT EXISTS (SELECT 1 FROM source_fts f "
+                    "                WHERE f.occurrence_id = o.occurrence_id)"
+                )
             ).fetchall()
             for row in missing_occ:
                 self._conn.execute(
