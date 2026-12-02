@@ -11,8 +11,8 @@ scan); the conductor's numeric facts scan, the clause splitters and the date phr
 
 So the message itself is bounded before any of them read it. A run of whitespace longer than `RUN_LIMIT` characters
 is shortened: to the line breaks it holds (at most two, a paragraph break) or, with none, to one space. Inside a
-fenced code block (```), where indentation and alignment can matter, only a run longer than `FENCED_RUN_LIMIT` is
-shortened, and no real code has one. Everything else in the message is left byte for byte.
+fenced code block (```), where indentation and alignment can matter, only a run longer than `FENCED_RUN_LIMIT` (128) is
+shortened, and real code almost never has one. Everything else in the message is left byte for byte.
 
 Where it applies: the /api/chat door bounds every text part of the request's messages (the new one, and the earlier
 ones the page sends back as history), which covers the chat page, the streaming reply, edit/retry/resend and the
@@ -25,7 +25,7 @@ of every scan that reads stored text again -- a continuation that re-plans the r
 goal follow-ups, and the history read on the next turn -- so the bound would have to be repeated at each of those
 readers. What a person loses is the shape of a long run outside a code fence: a pasted ASCII table or indented
 block aligned with more than 32 spaces (or 33+ blank lines) is shown and kept with that gap as one space (or one
-paragraph break). Put such text in a ``` fence to keep it exactly.
+paragraph break). Put such text in a ``` fence to keep it exactly (gaps up to 128).
 
 Each door logs one line naming this fast path when it changes text, so a run on Steve's machine shows it.
 Off Windows the text is returned unchanged, as Mac ships it.
@@ -38,7 +38,9 @@ import re
 from typing import Any
 
 RUN_LIMIT = 32
-FENCED_RUN_LIMIT = 1024
+#: Inside a fence. Not higher: the worst scans are cubic in the run (11 s at 800 spaces), so a fenced gap near 1024
+#: would bring the stall back (Code Integration, final5 review); at 128 the worst is about 0.05 s per run.
+FENCED_RUN_LIMIT = 128
 
 _FENCE_RE = re.compile(r"^[ \t]*(?:```|~~~)", re.MULTILINE)
 _LONG_RUN_RE = re.compile(r"\s{%d,}" % (RUN_LIMIT + 1))
