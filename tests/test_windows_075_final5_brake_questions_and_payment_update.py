@@ -10,7 +10,8 @@ through" line was never written. On Windows the line now waits for that turn's r
 
 C22 card: while the review's own approve was in flight (4.3 to 4.9 s), the status poll no longer listed the request as
 waiting, and the review showed red "This request is no longer waiting for approval." On Windows it shows green
-"PIN accepted, sending payment." (Jesse's words), and the red stays for a request that left any other way.
+"PIN accepted, sending payment." (Jesse's words) only while that approve request is open, and the red stays for a
+request that left any other way, including a Refresh after a failed approve (Security Review).
 
 SIMULATED CHAIN: the loopback Solana node answering as Mainnet (no real funds). Custody, approval, settlement and the
 chat are real. The review rows run the real wallet script in a real Chromium with the wallet doors answered by the page.
@@ -301,6 +302,8 @@ window.__states = [];
 window.__dropPending = false;
 window.__approveDelayMs = 2500;
 window.__approves = 0;
+window.__approveFails = false;
+window.__quoteDelayMs = 0;
 var NOW = Date.now() / 1000;
 var P = { proposal_id: 'pay-c22', network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', mainnet: true,
           amount_minor: '1000000', asset: 'SOL', destination: '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin',
@@ -315,6 +318,11 @@ window.fetch = function(url, opts){
       pending: window.__dropPending ? [] : [P], in_flight: [] } });
   }
   if (url.indexOf('/api/wallet/quote') === 0) {
+    if (window.__dropPending) {  // a request no longer waiting gets no new preview; the answer comes slowly
+      return new Promise(function(resolve){ setTimeout(function(){
+        resolve(answer({ ok: false, error: 'wallet_proposal_not_pending', message: 'This request is no longer waiting.' }, 409));
+      }, window.__quoteDelayMs); });
+    }
     return answer({ ok: true, quote: { quote_id: 'q-1', digest: 'd-1', fields: { quoted_at: NOW - 5, expires_at: NOW + 600,
       approval_method: 'pin', amount_human: '0.001', display_symbol: 'SOL', gas_asset: 'SOL', environment: 'mainnet',
       badge: 'real money', review: { headline: 'Send 0.001 SOL', amount_line: '0.001 SOL' } } } });
@@ -323,7 +331,9 @@ window.fetch = function(url, opts){
     window.__approves += 1;
     window.__dropPending = true;  // the server has taken the PIN and is sending: the request is no longer waiting
     return new Promise(function(resolve){ setTimeout(function(){
-      resolve(answer({ ok: true, transfer: { proposal_id: 'pay-c22', state: 'submitted', network: P.network } }));
+      if (window.__approveFails) resolve(answer({ ok: false, error: 'wallet_signing_unavailable',
+        message: 'The payment could not be signed, so nothing was sent.' }, 409));
+      else resolve(answer({ ok: true, transfer: { proposal_id: 'pay-c22', state: 'submitted', network: P.network } }));
     }, window.__approveDelayMs); });
   }
   return answer({ ok: true });
@@ -392,6 +402,30 @@ def test_on_windows_a_request_that_leaves_with_no_approve_running_still_turns_re
                                " === 'This request is no longer waiting for approval.'", timeout=15000)
         assert page.get_attribute("#vwSheetState", "class") == "vw-msg err"
         assert page.evaluate("window.__approves") == 0
+    finally:
+        page.close()
+
+
+def test_on_windows_a_refresh_after_a_failed_approve_never_says_sending(browser, monkeypatch, tmp_path) -> None:
+    """Security Review: a failed approve leaves the request out of the waiting list; a Refresh then (its preview slow
+    to answer) while the poll runs must not call that payment "sending"."""
+    page = _review_page("win32", monkeypatch, browser, tmp_path)
+    try:
+        _open_review(page)
+        page.evaluate("window.__approveFails = true; window.__approveDelayMs = 0; window.__quoteDelayMs = 6000")
+        page.fill("#vwSheetCredential", PIN)
+        page.click("#vwSheetApprove")
+        page.wait_for_function("(document.getElementById('vwSheetState') || {}).textContent"
+                               " === 'The payment could not be signed, so nothing was sent.'", timeout=15000)
+        page.evaluate("window.__states = []")
+        page.click("#vwSheetRefresh")
+        page.wait_for_function("window.__states.some(function(s){ return s.text === 'This request is no longer waiting.'; })",
+                               timeout=20000)
+        states = page.evaluate("window.__states")
+        assert page.evaluate("window.__approves") == 1
+        assert not [s for s in states if "accepted, sending payment" in s["text"] or "ok" in s["cls"].split()], states
+        assert {"text": "This request is no longer waiting for approval.", "cls": "vw-msg err"} in states, (
+            "the poll during the slow Refresh found the request gone and said so in red")
     finally:
         page.close()
 
