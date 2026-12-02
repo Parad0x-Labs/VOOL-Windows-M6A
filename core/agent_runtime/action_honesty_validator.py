@@ -1402,6 +1402,38 @@ _DO_IT_NOW_RE = re.compile(
     r"\blet\s+me\s+(?:do|handle|take\s+care\s+of)\s+(?:that|it|this)(?:\s+(?:now|right\s+away|for\s+you))*\s*[.!]?\s*$",
     re.IGNORECASE,
 )
+#: 0.7.5 acceptance C23 (Steve, final5 on 63b29e79): the R10 patch turn ended on "Got it — applying the diff to
+#: `C:\\…\\r075-patch-target.txt` exactly as given. Let me do that. 🛠️ (No need to explain — I'm just doing the patch. If
+#: you want to see the result, I can show you after.)", nothing ran, and the turn was signed no_action_claimed. A change
+#: to a file said to be under way is the same claim as one promised: a sentence that opens on "applying/patching the
+#: diff" (after an acknowledgement such as "Got it —"), or "I'm (just) doing the patch". A sentence that only talks
+#: about the step ("Applying the patch needs the file path.") is not one.
+_FILE_CHANGE_UNDERWAY_RE = re.compile(
+    r"(?:^|(?<=[.!?]\s))[\W_]*(?:(?:got\s+it|sure|ok(?:ay)?|alright|all\s+right|on\s+it|will\s+do|understood|"
+    r"no\s+problem|right)\b[\W_]*)?(?:applying|patching)\s+(?:the|that|this|your|those|these)\s+(?:unified\s+)?"
+    r"(?:diff|patch|changes?|edits?|fix|files?)\b"
+    # the gerund phrase as the subject of a statement: a verb within its next three words
+    r"(?!(?:\s+[\w'’-]+){0,2}\s+(?:needs?|needed|requires?|required|is|are|was|were|would|will|can|could|should|"
+    r"must|might|may|means?|takes?|fails?|failed|depends?)\b)"
+    r"|\bi['’]?m\s+(?:(?:just|now)\s+)*(?:doing|applying|making)\s+(?:the|that|this|your|those|these)\s+"
+    r"(?:unified\s+)?(?:diff|patch|changes?|edits?|fix)\b",
+    re.IGNORECASE,
+)
+#: ... and once such a claim is removed, an offer to show its result afterwards ("I can show you after") offers a
+#: result that does not exist.
+_RESULT_AFTER_OFFER_RE = re.compile(
+    r"\b(?:i\s+can|i['’]?ll|i\s+will)\s+show\s+you\b[^.!?]*\b(?:after|afterwards|once|when)\b",
+    re.IGNORECASE,
+)
+
+
+def _file_change_claimed(sentence: str) -> bool:
+    """A sentence that promises a change to a file, or (on Windows, C23) says one is under way."""
+    if _FILE_CHANGE_PROMISE_RE.search(sentence):
+        return True
+    return bool(_FILE_CHANGE_UNDERWAY_RE.search(sentence.strip()))
+
+
 _HONEST_NO_FILE_CHANGE_RESPONSE = (
     "I did not change any file on this turn: no write ran. To change a file in a folder you marked, say "
     "\"write the text <text> to <full path>\", and I'll ask you to approve it."
@@ -1450,7 +1482,10 @@ def _strip_unbacked_file_change_promises(
     from core import windows_write_gate
 
     response = str(output.get("response") or "")
-    if not windows_write_gate.active() or not response.strip() or not _FILE_CHANGE_PROMISE_RE.search(response):
+    if not windows_write_gate.active() or not response.strip():
+        return output
+    if not (_FILE_CHANGE_PROMISE_RE.search(response)
+            or any(_FILE_CHANGE_UNDERWAY_RE.search(part.strip()) for part in _SENTENCE_SPLIT_RE.split(response))):
         return output
     if str(output.get("mode") or output.get("mode_override") or "").strip().lower() == "tool_executed":
         return output
@@ -1463,17 +1498,17 @@ def _strip_unbacked_file_change_promises(
         survivors = []
         promised_here = False
         for sentence in sentences:
-            if (_FILE_CHANGE_PROMISE_RE.search(sentence) and not _CONDITIONAL_OFFER_RE.search(sentence)
+            if (_file_change_claimed(sentence) and not _CONDITIONAL_OFFER_RE.search(sentence)
                     and not _DEFERRED_PLAN_RE.search(sentence)):
                 removed.append(sentence.strip())
                 promised_here = True
                 continue
-            if (promised_here or removed) and _DO_IT_NOW_RE.search(sentence):
+            if (promised_here or removed) and (_DO_IT_NOW_RE.search(sentence) or _RESULT_AFTER_OFFER_RE.search(sentence)):
                 removed.append(sentence.strip())
                 continue
             survivors.append(sentence)
-        if len(survivors) != len(sentences) and not "".join(survivors).strip():
-            continue  # the whole line was the promise
+        if len(survivors) != len(sentences) and not re.search(r"\w", "".join(survivors)):
+            continue  # the whole line was the promise (an emoji or a bracket left after it is not a line)
         kept_lines.append(" ".join(part for part in survivors if part) if len(survivors) != len(sentences) else line)
     if not removed:
         return output
