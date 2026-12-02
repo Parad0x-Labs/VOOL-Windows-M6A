@@ -20,12 +20,19 @@ SESSION = "openclaw:" + "c" * 20
 def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("VOOL_HOME", str(tmp_path))
     from core import runtime_paths
+    from core.os_consent_gate import set_consent_override_for_tests
     from core.wallet import limits
 
     monkeypatch.setattr(runtime_paths, "_VOOL_HOME_OVERRIDE", None, raising=False)
+    # /unfreeze and /startx402 ask the owner's OS consent. On a real Windows runner that opens the
+    # CredUI dialog and waits forever (shard 3 hang, cd99d1d0), so every row here has consent refused.
+    set_consent_override_for_tests(lambda _reason: False)
     limits.set_frozen(False)
-    yield tmp_path
-    limits.set_frozen(False)
+    try:
+        yield tmp_path
+    finally:
+        set_consent_override_for_tests(None)
+        limits.set_frozen(False)
 
 
 def _post(home, text: str):
@@ -79,7 +86,7 @@ def test_on_windows_the_brake_answers_while_the_transcript_lock_is_held(isolated
             assert response.status == 200, text
             assert elapsed < 3.0, f"{text} waited {elapsed:.1f} s behind the transcript lock"
             if text == "/freeze":
-                assert limits.is_frozen() is True   # /unfreeze needs the owner's OS consent, which no test grants
+                assert limits.is_frozen() is True   # /unfreeze needs the owner's OS consent, which this file refuses
     finally:
         release.set()
         reader.join(5)
