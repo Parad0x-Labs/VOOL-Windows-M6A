@@ -3192,8 +3192,10 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
             # shows it, never the wallet's own units ("1000000 SOL (minor units)"). Off Windows, as Mac ships it.
             amount_words, place = (transfers.payment_words(prepared) if transfers._windows() else
                                    (f"{prepared.amount_minor} {prepared.asset} (minor units)", prepared.network))
+            # The contact line already names the chain ("Testy · 7hfB... on Solana"): on Windows it is said once.
+            where = "" if transfers._windows() and f" on {place}" in who else f" on {place}"
             text = (
-                f"Proposal {prepared.proposal_id}: {amount_words} to {who} on {place}. State: {prepared.state}.\n"
+                f"Proposal {prepared.proposal_id}: {amount_words} to {who}{where}. State: {prepared.state}.\n"
                 + (f"Check before approving: {recipient['warning']}\n" if recipient.get("warning") else "")
                 + "Nothing has been signed. Approve it in your wallet with your PIN, biometric or external wallet; I cannot approve, sign or broadcast."
             )
