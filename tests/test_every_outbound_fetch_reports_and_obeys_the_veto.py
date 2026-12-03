@@ -74,7 +74,7 @@ def fake_open(monkeypatch):
         status = 200
         headers: dict = {}
 
-    def _open(request, timeout=None):
+    def _open(request, timeout=None, **_kwargs):
         calls.append(request)
         return _Response()
 

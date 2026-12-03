@@ -253,17 +253,25 @@ def test_a_real_path_beside_a_url_still_survives_every_helper() -> None:
     assert explicit_path_in(both) == "~/Desktop/a.txt"
 
 
-def test_a_failed_fetch_says_why_and_not_just_that_it_failed() -> None:
+@pytest.mark.parametrize("windows", [False, True], ids=["off-windows", "windows"])
+def test_a_failed_fetch_says_why_and_not_just_that_it_failed(monkeypatch, windows) -> None:
     """"I could not fetch `X`: error." is a status word where the cause was already available.
 
     Measured live: `web.fetch` puts the real cause in its own `response_text` ("Web fetch for `X`
     failed: <urlopen error ...>") and carries no `reason` key, so reading only `reason` reduced a
     DNS failure to the word "error".
+
+    On Windows (C12) the reason is told in fixed words, never the exception text, which can carry what a server
+    sent; it still names the cause.
     """
     from types import SimpleNamespace
     from unittest import mock
 
+    from core import posix_tools, windows_write_gate
     from core.agent_runtime import fast_paths_web
+
+    monkeypatch.setattr(posix_tools, "_IS_WINDOWS", windows)
+    monkeypatch.setattr(windows_write_gate, "_IS_WINDOWS", windows)
 
     with mock.patch(
         "core.runtime_execution_tools.execute_runtime_tool",
@@ -280,7 +288,10 @@ def test_a_failed_fetch_says_why_and_not_just_that_it_failed() -> None:
                 session_id="t", source_context={},
             )["response"]
         )
-    assert "nodename nor servname" in reply
+    if windows:
+        assert reply == "I could not fetch `https://nope.invalid`: that name couldn't be found.", reply
+    else:
+        assert "nodename nor servname" in reply
     assert reply.strip() != "I could not fetch `https://nope.invalid`: error."
 
 

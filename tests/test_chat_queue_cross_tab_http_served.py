@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -249,7 +250,9 @@ def test_the_brake_is_answered_while_a_turn_runs_and_takes_no_slot(http_rig):
 
         status, body = _turn_post(daemon, "/stopx402", session_id, turn_id="t-brake-2", timeout=30.0)
         assert status == 200, (status, body)
-        assert "Spending is now frozen" in json.dumps(body), body
+        # Windows names the brake as the wallet freeze that /unfreeze lifts (core/vool_agent_brake.py).
+        frozen = "The wallet freeze is on." if os.name == "nt" else "Spending is now frozen"
+        assert frozen in json.dumps(body), body
         assert not _queue_state(daemon, session_id).get("queue"), "the brake was queued"
         # The running turn still holds the slot: the brake neither took it nor freed it.
         assert _queue_state(daemon, session_id).get("turn_active") is True

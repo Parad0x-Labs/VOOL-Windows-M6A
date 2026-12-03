@@ -443,7 +443,7 @@ def test_the_plain_fetch_no_longer_announces_itself_as_a_bot(monkeypatch: pytest
     # decoy index, which is indistinguishable from a bad ranking and so was never noticed.
     captured: list[urllib.request.Request] = []
 
-    def _fake_urlopen(request, timeout=None):
+    def _fake_urlopen(request, timeout=None, **_kwargs):
         captured.append(request)
         return _FakeResponse(b"<html><body>" + b"content " * 500 + b"</body></html>")
 

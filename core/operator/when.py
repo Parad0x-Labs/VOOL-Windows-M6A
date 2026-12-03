@@ -128,9 +128,9 @@ def has_passed(resolution: WhenResolution) -> bool:
 def parse_when_expression(
     text: str,
     *,
-    now_fn: Callable[[], datetime] = CLOCK.now_utc,
+    now_fn: Callable[[], datetime] | None = None,
 ) -> WhenResolution:
-    now = now_fn()
+    now = (now_fn or CLOCK.now_utc)()
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     resolution = _parse_when_expression(text, now_fn=lambda: now)
@@ -318,6 +318,54 @@ def _date_for_day_word_on(day_word: str, target: Any, zone_now: datetime) -> boo
     return _date_for_day_word(word, zone_now) == target
 
 
+#: "Vancouver time", "New York time": one or two words naming a city, then "time" (Windows, 0.7.5 acceptance R16)
+#: The city is written with a capital, as a place name is ("Christmas time", "wake time" are not places).
+_CITY_TIME_RE = re.compile(r"\b([A-Z][A-Za-z'.-]*)(?:\s+([A-Z][A-Za-z'.-]*))?\s+(?i:time|timezone|time zone)\b")
+#: Regions whose zones are named for real places; the legacy alias roots (US/, Canada/, Etc/, Brazil/, ...) are not read.
+_CITY_ROOTS = frozenset({"Africa", "America", "Asia", "Atlantic", "Australia", "Europe", "Indian", "Pacific"})
+#: Zone names that are also ordinary words or another place's name in everyday speech: a holiday or event ("Christmas
+#: time", "Easter time", "reunion time"), a phrase ("wake time"), a direction or region alias (Australia/North,
+#: Australia/ACT), or a name that more often means somewhere else ("Victoria time" in BC, "New Jersey time", "Norfolk").
+#: Security Review (0.7.5 acceptance): each fell to a far zone and moved a reminder by hours.
+_NOT_A_CITY = frozenset({
+    "christmas", "easter", "reunion", "wake", "midway", "act", "nsw", "lhi", "north", "south", "west", "east",
+    "victoria", "queensland", "tasmania", "yancowinna", "canberra", "center", "jersey", "norfolk", "resolute", "knox",
+    "stanley", "general",
+})
+
+
+def _city_zone(text: str) -> tuple[str, Any] | None:
+    """On Windows, the IANA zone a city named before "time" stands for ("Vancouver time" is America/Vancouver), when
+    exactly one zone ends in that city; None otherwise and off Windows.
+
+    Steve, R16 (0.7.5 r075-final1 at 4f7c42a7, 1 Dec 2026): "remind me on March 14 2027 at 2:30 AM Vancouver time"
+    was saved as 02:30 UTC, since only an IANA path ("America/Vancouver") was read as a zone and the rest fell back to
+    the scheduling clock's zone, UTC when none is set. A word written without a capital, an everyday word that is also
+    a zone name (_NOT_A_CITY), a legacy alias root, or a name that ends more than one zone still falls through as
+    before."""
+    try:
+        from core import windows_write_gate
+
+        if not windows_write_gate.active():
+            return None
+    except Exception:
+        return None
+    by_city: dict[str, list[str]] = {}
+    for name in available_timezones():
+        if "/" in name and name.split("/")[0] in _CITY_ROOTS:
+            by_city.setdefault(name.rsplit("/", 1)[1].lower(), []).append(name)
+    for match in _CITY_TIME_RE.finditer(text):
+        first, second = match.group(1), match.group(2)
+        tries = [f"{first}_{second}", second] if second else [first]
+        for word in tries:
+            if str(word).replace(" ", "_").lower() in _NOT_A_CITY:
+                continue
+            zones = sorted(by_city.get(str(word).replace(" ", "_").lower(), []))
+            if len(zones) == 1:
+                return zones[0], ZoneInfo(zones[0])
+    return None
+
+
 def _resolve_zone(text: str, host_zone: Any) -> tuple[str, Any]:
     match = _ZONE_RE.search(text)
     if match:
@@ -334,6 +382,9 @@ def _resolve_zone(text: str, host_zone: Any) -> tuple[str, Any]:
         except (ZoneInfoNotFoundError, ValueError, KeyError):
             if candidate.split("/")[0] in _ZONE_ROOTS:
                 raise ValueError(f"I could not recognize timezone {candidate}. Give me a valid named timezone.") from None
+    city = _city_zone(text)
+    if city is not None:
+        return city
     utc = re.search(r"\b(?:UTC|GMT)([+-])(\d{1,2})(?::?(\d{2}))?\b|\b(?:UTC|GMT)\b|(?<=\d)Z\b", text, re.IGNORECASE)
     if utc:
         if utc.group(1):

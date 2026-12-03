@@ -203,6 +203,11 @@ def apply_transition(proposal_id: str, new_state: str, expected_state: str, *, d
         with connection() as conn:
             transfers.update_columns(conn, proposal_id, a6_outcome=note, a6_resolved_at=utcnow() if done else None)
         moved["a6_outcome"] = note
+        if new_state in (transfers.STATE_CONFIRMED, transfers.STATE_FAILED_ON_CHAIN):
+            # Windows (0.7.5): one line to the chat that proposed it; off Windows and on any error it does nothing
+            from core.wallet import payment_reply_updates
+
+            payment_reply_updates.settled(proposal_id, new_state, tx_id=str(moved.get("tx_id") or tx_id))
     return moved
 
 

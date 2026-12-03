@@ -76,7 +76,7 @@ def searx(monkeypatch):
     opened: list[str] = []
     behaviour: dict = {"respond": SEARX_JSON}
 
-    def fake_urlopen(request, timeout=None):
+    def fake_urlopen(request, timeout=None, **_kwargs):
         opened.append(str(getattr(request, "full_url", request)))
         action = behaviour["respond"]
         if isinstance(action, Exception):

@@ -73,7 +73,7 @@ def socket_recorder(monkeypatch):
     """Replace the socket with a recorder. Returns the list of addresses ARRIVED at."""
     reached: list[str] = []
 
-    def fake_urlopen(request, timeout=None):
+    def fake_urlopen(request, timeout=None, **_kwargs):
         reached.append(str(getattr(request, "full_url", request)))
         return _Response(SEARX_PAYLOAD)
 

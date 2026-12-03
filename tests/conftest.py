@@ -255,6 +255,21 @@ def product_runtime_defaults_stay_in_their_test():
 
 
 @pytest.fixture(autouse=True)
+def root_cause_turn_binding_stays_in_its_test():
+    """Clear, after every test, the turn-scoped root-cause diagnosis binding a test left set.
+
+    `run_once` clears `_TURN_DIAGNOSIS` in its finally. A test that drives the planner without run_once
+    (tests/test_runtime_execution_operator_phase1.py) left it bound on the pytest thread, so the next served
+    /api/chat turn inherited that diagnosis and `validate_publication` refused it as
+    ROOT_CAUSE_CONTRACT_INCONSISTENT (Windows shard 18 at cf9f0d02, the named-marked folder rows).
+    """
+    yield
+    from core import root_cause_contract
+
+    root_cause_contract.clear_turn_diagnosis_binding()
+
+
+@pytest.fixture(autouse=True)
 def profile_home_env_stays_in_its_test():
     """Undo, after every test, a VOOL_HOME / VOOL_WORKSPACE_ROOT a test helper wrote into the environment.
 

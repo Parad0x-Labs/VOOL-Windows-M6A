@@ -918,7 +918,8 @@ def _seal_semantic_result(
         from core.remote_fetch_policy import remote_fetch_attempt_count
 
         result = _ground_urls(
-            result, user_input=user_input, fetch_attempts=remote_fetch_attempt_count()
+            result, user_input=user_input, fetch_attempts=remote_fetch_attempt_count(),
+            source_context=source_context,
         )
     except ImportError:
         pass
@@ -1477,6 +1478,15 @@ class VoolAgent(
         session_id_override: str | None = None,
         source_context: dict[str, object] | None = None,
     ) -> dict:
+        # Windows (0.7.5 C14): every door that does not pass the /api/chat clamp -- a channel (Discord,
+        # Telegram), the standing coordinator, the CLI, a replayed or resumed request -- reaches the planner
+        # and the clause scans through here, so the same bound applies once more. Text the door already
+        # bounded is unchanged and not logged again. Off Windows unchanged (core.windows_long_whitespace).
+        from core import windows_long_whitespace
+
+        user_input = windows_long_whitespace.bound_on_windows(
+            user_input, request_id=str((source_context or {}).get("request_id") or "")
+        )
         # Put the request's per-turn autonomy override (Auto mode / the inline allow-controls) in
         # force for the whole turn, then always clear it -- so the approval gate honours it without
         # any caller threading it, and it never leaks into the next turn. See core.execution_gate.
@@ -3581,6 +3591,10 @@ class VoolAgent(
         it reaches this function, so that structural fix did nothing against the real `/api/chat`
         path until entity extraction was given text that still has its boundaries intact.
         """
+        from core.request_trust import turn_is_remote
+
+        if turn_is_remote(source_context):
+            return None
         # ARCH-TRUTH-R1d: `planned_subturn` blocks RECURSIVE PLANNING (see
         # `_maybe_answer_planned_turn` and the conductor), never an execution lane. This
         # lane used to refuse a planned sub-request outright, so the planner admitted a
@@ -6985,7 +6999,10 @@ def main() -> int:
         print("Vool agent started. Provide --input for one-shot execution.")
         return 0
 
-    result = agent.run_once(str(args.input))
+    from core.request_trust import in_process_owner_source_context
+
+    # the owner's own terminal one-shot: the owner-local stamp is named here, not inferred
+    result = agent.run_once(str(args.input), source_context=in_process_owner_source_context())
     # R-8 (K-11): one-shot CLI serves the SEALED commit bytes -- commit-first,
     # mirroring vool_chat.py; raw response text only as typed no-answer frame.
     _cli_commit = (

@@ -2467,6 +2467,49 @@ _LIVE_TURN_EFFECTS = frozenset(
 )
 
 
+#: What a "read this page" ask may add after its address without becoming a second request: asking to be told what
+#: the page says, to see or summarise it, or for its title. Anchored at both ends, so any other ask after the address
+#: ("and tell me the BTC price", "and also the weather in Riga") is not this.
+_PAGE_FOLLOW_UP_RE = re.compile(
+    r"^[\s,]*(?:and\s+(?:then\s+)?|then\s+)?(?:please\s+)?"
+    r"(?:(?:tell|show)\s+me|let\s+me\s+know|give\s+me|summari[sz]e|describe|explain)\s+"
+    r"(?:(?:briefly|quickly)\s+)?"
+    r"(?:what\s+(?:it|the\s+(?:web\s*)?page|the\s+site|this\s+page|that\s+page)\s+(?:says|is\s+about|contains|shows)"
+    r"|what'?s\s+(?:on|in)\s+(?:it|the\s+(?:web\s*)?page)"
+    r"|(?:it|the\s+(?:web\s*)?page|this\s+page|that\s+page|its\s+contents?|the\s+contents?|the\s+title|its\s+title"
+    r"|a\s+summary(?:\s+of\s+it)?|the\s+gist))"
+    r"(?:\s+(?:briefly|for\s+me|please))?\s*[.!?]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def _windows_single_page_read(original: str) -> bool:
+    """On Windows, True when the whole turn is one "read this web page" ask: the URL lane takes the address, nothing
+    before it joins a second request, and all that follows it only asks what the page says (0.7.5 R21: "read the web
+    page https://example.com and tell me what it says" was planned as an unservable read plus a model-written "what it
+    says", and the reply was withheld as an unfetched page claim). The conductor then declines, so the URL lane fetches
+    the page. Off Windows, always False."""
+    try:
+        from core import windows_write_gate
+
+        if not windows_write_gate.active():
+            return False
+        from core.agent_runtime.fast_paths_web import _URL_RE, url_read_request
+        from core.agent_runtime.turn_planner import _JOINING_TOKENS, _SENTENCE_BOUNDARY_RE
+
+        text = " ".join(str(original or "").split())
+        addresses = list(_URL_RE.finditer(text))
+        if len(addresses) != 1 or url_read_request(text) is None:
+            return False
+        head, tail = text[: addresses[0].start()], text[addresses[0].end():]
+        lowered_head = f" {head.lower()} "
+        if _SENTENCE_BOUNDARY_RE.search(lowered_head) or "?" in head or any(t in lowered_head for t in _JOINING_TOKENS):
+            return False
+        return not tail.strip(" .!?") or bool(_PAGE_FOLLOW_UP_RE.match(tail))
+    except Exception:
+        return False
+
+
 def _turn_requires_live_evidence(original: str) -> bool:
     """Whether the requirements authority classifies `original` as needing live data.
 
@@ -2587,6 +2630,8 @@ def plan_conductor_turn(
     # after planning -- so pure explanation/writing turns keep today's path at the cost of one
     # planner call.
     if not original:
+        return None
+    if _windows_single_page_read(original):
         return None
     plain_shaped = is_ordinary_multi_part_plain_task(original)
     if plain_shaped and not _turn_requires_live_evidence(original):

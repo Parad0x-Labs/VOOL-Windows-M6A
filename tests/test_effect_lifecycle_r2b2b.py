@@ -614,7 +614,7 @@ def test_served_web_lane_page_fetch_runs_the_full_lifecycle(monkeypatch):
     account at all. Through the door it inherits the whole lifecycle."""
     from tools.web import http_fetch
 
-    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", lambda r, timeout=None: _PageResp())
+    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", lambda r, timeout=None, **_kwargs: _PageResp())
     with remote_fetch_policy_scope(dict(TURN)):
         result = http_fetch.http_fetch_text("https://example.invalid/article")
         entries = effect_receipts()

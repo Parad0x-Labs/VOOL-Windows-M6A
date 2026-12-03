@@ -6013,13 +6013,87 @@ function buildCard(run, host) {
   const refs = { card, mark: q('.tc-mark'), title: q('.tc-titletext'), stage: q('.tc-stage'), mode: q('.tc-mode'), model: q('.tc-model'), recent: q('.tc-recent'),
     stop: q('.tc-stop'), elapsed: q('.tc-elapsed'), tokens: q('.tc-tokens'), steps: q('.tc-steps'), cost: q('.tc-cost'), last: q('.tc-last'),
     summary: q('.tc-summary'), view: q('.tc-view'), sr: q('.sr-only') };
+  // The stopping look: the button says so and cannot be pressed again, and the mark holds. Kept
+  // on the run, so a card re-built while the stop is being decided shows it too.
+  const showStopping = () => {
+    refs.stop.disabled = true;
+    refs.stop.textContent = pageT('run.status_stopping', 'Stopping…');
+    card.classList.add('tc-hold');
+  };
+  if (run.stopRequested && !run.ended) showStopping();
   refs.stop.addEventListener('click', () => {
     // Cancel the SERVER turn first (so inference actually stops and stops counting toward usage),
     // then abort the client stream. Keyed by turn_id so it never cancels a different/queued turn.
     // Cancel is addressed to the run's OWN chat -- never to whatever is on screen, or Stop would
     // cancel a turn in the chat the user happens to be looking at.
-    try { fetch('/api/chat/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: run.chatId, turn_id: run.turnId }) }); } catch (e) {}
-    if (run.aborter) run.aborter.abort();
+    // One Stop per turn: a second press while the first is being decided does nothing (a new send
+    // meanwhile waits in this chat's queue, as for any busy chat).
+    if (run.ended || run.stopRequested) return;
+    run.stopRequested = true;
+    // At once: the answer stops growing on screen (a truthy timer makes scheduleStreamPaint wait)
+    // and the card says it is stopping, so the press never looks like it did nothing.
+    if (run.streamPaintTimer) clearTimeout(run.streamPaintTimer);
+    run.streamPaintTimer = 'stopping';
+    showStopping();
+    // The server decides. "committed": the answer was sealed before the stop counted, so it is the
+    // turn's record and the stream goes on to show it. "not_found": the turn had already finished
+    // running and its answer is on the way: shown the same way, unless the stream has not ended
+    // STOP_ANSWER_BOUND_MS later. "cancelled": the stop is the record, and the display ends as
+    // before. No answer within STOP_ANSWER_BOUND_MS, or a failed request, ends the display too:
+    // the bound is a safety net so Stop never hangs (the server answers within milliseconds
+    // unless the seal itself is stuck).
+    const STOP_ANSWER_BOUND_MS = 3000;
+    let settled = false, bound = null;
+    const abortDisplay = () => { try { if (run.aborter) run.aborter.abort(); } catch (e) {} };
+    const keepStream = () => {
+      run.streamPaintTimer = null;
+      if (run.refs) { run.refs.stop.style.display = 'none'; if (!run.permission && !run.pricePaused) run.card.classList.remove('tc-hold'); }
+      scheduleStreamPaint(run);
+    };
+    // Once the stream has wound down, and only when `when()` holds: the bubble and the chat's
+    // history say what a reload says, the stopped marker.
+    const markStoppedOnceDone = (when) => {
+      let tries = 0;
+      const check = () => {
+        if (!run.released && tries++ < 200) { setTimeout(check, 50); return; }
+        if (!when()) return;
+        run.text = pageT('run.stopped_showing', '(stopped showing this answer)');
+        const entry = run.historyIndex >= 0 ? ownerOf(run).history[run.historyIndex] : null;
+        if (entry && entry.role === 'assistant') entry.content = run.text;
+        // The card says what the bubble says: a turn that ended as "completed" while its stop was
+        // being decided is shown as stopped.
+        if (run.status === 'completed') { run.status = 'cancelled'; run.endSummary = ''; }
+        withRunDom(run, () => {
+          if (run.assistantMsgEl) run.assistantMsgEl.classList.remove('pending');
+          if (run.textEl) run.textEl.textContent = run.text;
+          if (run.card) { run.card.classList.remove('done'); paintFinishedCard(run); }
+        });
+      };
+      check();
+    };
+    const settle = (state) => {
+      if (settled) return; settled = true; clearTimeout(bound);
+      if (state === 'committed') { if (!run.ended) keepStream(); return; }
+      if (state === 'not_found') {
+        if (!run.ended) {
+          keepStream();
+          setTimeout(() => { if (!run.ended) abortDisplay(); }, STOP_ANSWER_BOUND_MS);
+        }
+        // The finished turn sealed no answer after all: say it stopped, never leave an empty bubble.
+        markStoppedOnceDone(() => !run.responseCommit && !String(run.text || '').trim());
+        return;
+      }
+      if (!run.ended) abortDisplay();
+      // A commit that reached the page while the stop was being decided is the server's cancel
+      // notice (an answer sealed first makes the server say "committed").
+      if (state === 'cancelled') markStoppedOnceDone(() => !!run.responseCommit);
+    };
+    bound = setTimeout(() => settle('unknown'), STOP_ANSWER_BOUND_MS);
+    try {
+      fetch('/api/chat/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: run.chatId, turn_id: run.turnId }) })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((b) => settle(String((b && b.state) || 'unknown')), () => settle('unknown'));
+    } catch (e) { settle('unknown'); }
   });
   refs.view.addEventListener('click', openPanel);
   run.card = card; run.refs = refs;
@@ -14547,13 +14621,16 @@ function renderUpdateChip(payload) {
   let text = label;
   if (phase === 'downloading' && payload.progress_percent != null) text = pageTF('update.downloading_pct', 'Downloading {percent}%', { percent: payload.progress_percent });
   if (phase === 'ready' && payload.target_version) text = pageTF('update.ready_version', 'Update ready · {version}', { version: payload.target_version });
+  // With the outbound switch off no check runs, so a quiet chip must not read as "nothing new".
+  const checksOff = payload.online_access === false && UPDATE_QUIET.has(phase);
+  if (checksOff) text = pageT('update.checks_off', 'Update checks off');
   updateChipTxt.textContent = text;
   updateChip.classList.remove('upd-ready', 'upd-working', 'upd-ok', 'upd-warn', 'upd-off');
   if (phase === 'ready' || phase === 'ready_to_restart') updateChip.classList.add('upd-ready');
   else if (UPDATE_BUSY.has(phase)) updateChip.classList.add('upd-working');
   else if (phase === 'done') updateChip.classList.add('upd-ok');
   else if (phase === 'rolled_back' || phase === 'failed') updateChip.classList.add('upd-warn');
-  else if (phase === 'unavailable') updateChip.classList.add('upd-off');
+  else if (phase === 'unavailable' || checksOff) updateChip.classList.add('upd-off');
   updateVersionEl.textContent = payload.target_version ? pageTF('update.version_line', 'Version {version}', { version: payload.target_version }) : '';
   updateNotesEl.textContent = (payload.notes || '').trim();
   // The outbound switch is the master over update checks: while it is off the popover says so and
@@ -15083,6 +15160,13 @@ _WINDOWS_FILE_ACTIONS = (
      " menu.appendChild(off); }"),
     ("if (local) add(/Mac/.test(navigator.platform || '') ? pageT('msg.img_show_in_finder', 'Show in Finder') : 'Show in folder', () => revealImage(local));",
      "if (local) add('Show in folder', () => revealImage(local));"),
+    # Windows (0.7.5): the idle refresh also pulls how a payment proposed in this chat ended
+    # (core/wallet/payment_reply_updates.py), one line per payment
+    ("&event_kind=reminder_delivery,paid_ai_answer');",
+     "&event_kind=reminder_delivery,paid_ai_answer,wallet_payment_update');"),
+    ("      : (m.artifact && m.artifact.kind === 'paid_ai_answer' && m.artifact.proposal_id ? 'paid:' + String(m.artifact.proposal_id) : '');",
+     "      : (m.artifact && m.artifact.kind === 'paid_ai_answer' && m.artifact.proposal_id ? 'paid:' + String(m.artifact.proposal_id)\n"
+     "        : (m.artifact && m.artifact.kind === 'wallet_payment_update' && m.artifact.proposal_id ? 'payment:' + String(m.artifact.proposal_id) : ''));"),
 )
 
 
@@ -15128,6 +15212,191 @@ def _windows_cloud_off(page: str) -> str:
     return page
 
 
+#: Windows: the page's periodic reads share a lane of at most two connections (see the script), and
+#: the exact brake slash commands are sent without the model pre-read: the server answers them in
+#: /api/chat before any model or spend (core.vool_agent_brake), so there is no paid turn to confirm.
+_WINDOWS_FETCH_LANES_JS = r'''
+// Windows: WebView2 opens at most 6 connections to this host, and a running turn holds one for its
+// whole stream. The page's periodic reads (update chip, reminder history, ledger, sidebar) could
+// stack while the server was slow and take all six, so Send, the pre-read and the brake waited in
+// the browser past their 5 s timer. Those reads now share a lane of at most two connections; every
+// other request goes straight out and never waits here.
+(function voolFetchLanes() {
+  if (window.__voolFetchLanes || typeof window.fetch !== 'function') return;
+  const send = window.fetch.bind(window);
+  const BACKGROUND = new Set(['/api/update/status', '/api/runtime/version', '/api/runtime/events',
+    '/api/runtime/sessions', '/api/connections', '/api/chat/sessions', '/api/runtime/receipts',
+    '/api/runtime/usage', '/api/windows/broker/status']);
+  // A background read gets LANE_CAP_MS on the network, so a hung one gives its slot back. The
+  // sidebar's chat list is the exception: a slow answer (first start after an upgrade, a busy PC)
+  // must still arrive and paint, as it did before the lane. It runs one at a time and uncapped: a
+  // later read (after a turn, a rename, a reconnect) waits in the lane until the one out answers,
+  // identical waiting reads share one request, and so the list never holds more than one slot.
+  // A chat's answer proofs (/api/chat/proof, one per saved answer, all asked for as the chat opens)
+  // share the lane too, one at a time and capped, so a slow server cannot let them take the
+  // connections the chat's history and Send need. A proof for a chat the person has left is dropped.
+  // Opening a chat also reads its history, pins, queue and model selection straight out (never in
+  // the lane). If the person moves on before they answer, those reads are ended: the page drops
+  // their answers anyway, and on a slow server they would hold the connections Send and the brake
+  // need (Steve, 0.7.5 C17: /freeze took 25 s after 29 chat switches).
+  // The page writes nothing to the browser console (tests/test_bug_report_chat_ui.py, requirement 9).
+  const MAX_BACKGROUND = 2, LANE_CAP_MS = 10000;
+  const CHAT_OPEN_READS = { '/api/chat/history': 'session', '/api/chat/pins': 'session',
+    '/api/chat/queue': 'session', '/api/cloud/model': 'session_id' };
+  const openReads = new Set();   // {chat, controller} for chat-opening reads still out
+  const leftChats = new Set();   // chats the person has had on screen and moved away from
+  const PROOF = '/api/chat/proof';
+  let proofOut = null, shownChat = null;
+  const ONE_AT_A_TIME = new Set(['/api/chat/sessions']);
+  const waiting = [];
+  const queuedShare = new Map();   // url -> the answer of a read without a signal, while it waits
+  let active = 0, listOut = false;
+  function backgroundKey(input, init) {
+    try {
+      const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      if (method !== 'GET') return '';
+      const url = new URL(typeof input === 'string' ? input : String((input && input.url) || input), location.href);
+      if (url.origin !== location.origin) return '';
+      const path = url.pathname.replace(/\/+$/, '');
+      if (BACKGROUND.has(path) || path === PROOF || (path === '/api/chat/history' && url.searchParams.has('event_kind'))) return url.href;
+    } catch (e) {}
+    return '';
+  }
+  function oneAtATime(key) {
+    try { return ONE_AT_A_TIME.has(new URL(key).pathname.replace(/\/+$/, '')); } catch (e) { return false; }
+  }
+  function proofChat(key) {
+    try { const url = new URL(key); return url.pathname.replace(/\/+$/, '') === PROOF ? (url.searchParams.get('session') || '') : null; } catch (e) { return null; }
+  }
+  function leftChat(job) { return job.proofChat !== null && shownChat !== null && job.proofChat !== shownChat; }
+  // {chat, path} of a chat-opening read, or null for any other request.
+  function openReadChat(input, init) {
+    try {
+      const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      if (method !== 'GET') return null;
+      const url = new URL(typeof input === 'string' ? input : String((input && input.url) || input), location.href);
+      if (url.origin !== location.origin) return null;
+      const path = url.pathname.replace(/\/+$/, '');
+      const param = Object.prototype.hasOwnProperty.call(CHAT_OPEN_READS, path) ? CHAT_OPEN_READS[path] : '';
+      if (!param || url.searchParams.has('event_kind')) return null;
+      return { chat: url.searchParams.get(param) || '', path };
+    } catch (e) { return null; }
+  }
+  // Called by the page each time the chat on screen changes: proofs for any other chat leave the lane,
+  // and the chat-opening reads of a chat the person has left are ended.
+  window.__voolLaneShowChat = function (chatId) {
+    const next = String(chatId || '');
+    if (shownChat !== null && shownChat !== next) leftChats.add(shownChat);
+    leftChats.delete(next);
+    shownChat = next;
+    openReads.forEach((read) => { if (read.chat !== shownChat) read.controller.abort(); });
+    for (let i = waiting.length - 1; i >= 0; i--) {
+      const job = waiting[i];
+      if (!leftChat(job)) continue;
+      waiting.splice(i, 1);
+      if (queuedShare.get(job.key) === job.shared) queuedShare.delete(job.key);
+      job.reject(abortError());
+    }
+    if (proofOut && leftChat(proofOut)) proofOut.controller.abort();
+    pump();
+  };
+  function pump() {
+    while (active < MAX_BACKGROUND) {
+      const at = waiting.findIndex((queued) => !(listOut && queued.listRead) && !(proofOut && queued.proofChat !== null));
+      if (at < 0) break;
+      const job = waiting.splice(at, 1)[0];
+      if (queuedShare.get(job.key) === job.shared) queuedShare.delete(job.key);   // in flight: no new sharers
+      active++;
+      // The read's own controller, tied to the caller's signal, so the cap can end it.
+      const controller = new AbortController();
+      const onAbort = () => controller.abort();
+      if (job.signal) job.signal.addEventListener('abort', onAbort, { once: true });
+      if (job.listRead) listOut = true;
+      job.controller = controller;
+      if (job.proofChat !== null) proofOut = job;
+      const cap = job.listRead ? 0 : setTimeout(() => controller.abort(), LANE_CAP_MS);
+      const init = Object.assign({}, job.init || {}, { signal: controller.signal });
+      send(job.input, init).then(job.resolve, job.reject)
+        .finally(() => {
+          clearTimeout(cap);
+          if (job.listRead) listOut = false;
+          if (proofOut === job) proofOut = null;
+          if (job.signal) job.signal.removeEventListener('abort', onAbort);
+          active--;
+          pump();
+        });
+    }
+  }
+  function abortError() {
+    try { return new DOMException('The operation was aborted.', 'AbortError'); } catch (e) { return new Error('aborted'); }
+  }
+  window.fetch = function (input, init) {
+    const key = backgroundKey(input, init);
+    if (!key) {
+      // A chat-opening read for the chat on screen, with no signal of its own, can be ended when
+      // the person moves on; every other request goes out exactly as asked.
+      const opening = openReadChat(input, init);
+      if (opening === null || shownChat === null || (init && init.signal) || (input && input.signal)) return send(input, init);
+      const chat = opening.chat;
+      if (chat !== shownChat) {
+        // A history, pins or model selection read for a chat the person has left is the tail of
+        // an earlier open (its caller drops the answer), so it is answered at once as ended. A
+        // queue read for another chat is a background pump's, and any other chat's read goes out.
+        if (leftChats.has(chat) && opening.path !== '/api/chat/queue') return Promise.reject(abortError());
+        return send(input, init);
+      }
+      const read = { chat, controller: new AbortController() };
+      openReads.add(read);
+      return send(input, Object.assign({}, init || {}, { signal: read.controller.signal }))
+        .finally(() => { openReads.delete(read); });
+    }
+    const signal = (init && init.signal) || (input && input.signal) || null;
+    if (!signal && queuedShare.has(key)) {
+      // An identical read still waiting in the lane answers this one too (never one already in
+      // flight, which started before this caller asked); each caller reads its own copy.
+      return queuedShare.get(key).then((response) => response.clone());
+    }
+    let job;
+    const base = new Promise((resolve, reject) => {
+      job = { key, input, init, signal, resolve, reject, listRead: oneAtATime(key), proofChat: proofChat(key) };
+    });
+    job.shared = base;
+    if (leftChat(job)) return Promise.reject(abortError());   // a proof for a chat no longer on screen
+    if (!signal) queuedShare.set(key, base);
+    if (signal) {
+      if (signal.aborted) return Promise.reject(abortError());
+      signal.addEventListener('abort', () => {
+        const at = waiting.indexOf(job);
+        if (at >= 0) { waiting.splice(at, 1); job.reject(abortError()); }   // a waiting read leaves the lane
+      }, { once: true });
+    }
+    waiting.push(job);
+    pump();
+    return signal ? base : base.then((response) => response.clone());
+  };
+  window.__voolFetchLanes = true;
+})();
+'''
+_WINDOWS_BRAKE_SLASH_JS = (
+    "const VOOL_BRAKE_SLASH_RE = /^\\s*\\/(?:freeze|unfreeze|stopx402|startx402|stopall)\\s*$/i;\n"
+    "function voolBrakeSlash(text) { return VOOL_BRAKE_SLASH_RE.test(String(text || '')); }\n"
+)
+_WINDOWS_PAGE_LANES = (
+    ("  displayedChat = String(chatId || '');\n  view = chatState(displayedChat);\n",
+     "  displayedChat = String(chatId || '');\n  view = chatState(displayedChat);\n"
+     "  if (typeof window.__voolLaneShowChat === 'function') window.__voolLaneShowChat(displayedChat);\n"),
+    ("    let sendRequiresPaidAck = false;\n    try {\n      const selJ = await fetchJsonWithin('/api/cloud/model?session_id='",
+     "    let sendRequiresPaidAck = false;\n    if (!voolBrakeSlash(lastUser.content || '')) try {\n"
+     "      const selJ = await fetchJsonWithin('/api/cloud/model?session_id='"),
+)
+
+
+def _windows_page_lanes(page: str) -> str:
+    for mac, windows in _WINDOWS_PAGE_LANES:
+        page = page.replace(mac, windows, 1)
+    return page.replace("<script>\n", "<script>\n" + _WINDOWS_FETCH_LANES_JS + _WINDOWS_BRAKE_SLASH_JS, 1)
+
+
 def _host_chat_template() -> str:
     from core.generated_files import host_is_windows
 
@@ -15136,7 +15405,7 @@ def _host_chat_template() -> str:
     page = _VOOL_CHAT_HTML
     for mac, windows in _WINDOWS_FILE_ACTIONS:
         page = page.replace(mac, windows)
-    return _windows_cloud_off(page)
+    return _windows_cloud_off(_windows_page_lanes(page))
 
 
 def _no_model_leads_js() -> str:

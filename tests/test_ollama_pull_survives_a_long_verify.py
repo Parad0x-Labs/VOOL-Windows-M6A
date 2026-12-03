@@ -284,7 +284,7 @@ def no_socket(monkeypatch):
     real_set = web_runtime._set_pull_read_timeout
     asked: list[tuple[float, bool]] = []
 
-    def urlopen(request, *, timeout):
+    def urlopen(request, *, timeout, **_kwargs):
         response = real_urlopen(request, timeout=timeout)
         if getattr(request, "full_url", "").endswith("/api/pull"):
             assert timeout == STALL_BOUND, "the pull no longer opens on the stall bound"

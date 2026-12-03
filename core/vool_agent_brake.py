@@ -110,6 +110,60 @@ def is_brake_command(user_text: str) -> bool:
     return bool(_STOPALL_RE.match(text) or _STOP_RE.match(text) or _START_RE.match(text))
 
 
+# Windows (0.7.5 C18): a short question about what the brake command does ("what does /stopx402 do?") is answered
+# from source here, beside the command it asks about. The grounded answer in core.web0_project_grounding is no longer
+# reached by the chat lane (its topic interception was removed from core/web/api/service.py on 2026-09-16), so the model
+# answered with a generic x402 definition. Only a definitional lead naming /stopx402 or /freeze, in a short message,
+# matches: a longer message that mentions the command reaches the ordinary lanes as before.
+_BRAKE_QUESTION_RE = re.compile(
+    r"^\s*(?:what\s+(?:does|do|is|will|would)|what's|whats|explain|describe|tell\s+me\s+(?:about|what)|how\s+does)\s+"
+    r"(?:the\s+)?(?P<command>/stop[\s_-]?x402|stop[\s_-]?x402|/unfreeze|/start[\s_-]?x402|start[\s_-]?x402|/freeze)"
+    r"(?:\s+(?:command|do|does|mean|work|actually\s+do))*"
+    r"\s*[?.!]*(?:\s*(?:please\s+)?(?:do\s+not|don't|dont)\s+(?:execute|run|do)\s+it\s*[.!]*)?\s*$",
+    re.IGNORECASE,
+)
+_BRAKE_QUESTION_MAX_CHARS = 80
+#: Windows (0.7.5 C17(b), Steve final5): "what does /unfreeze do?" got an invented answer about locked files after
+#: 3.6 min. The lifting commands are answered from source the same way; the words follow the /startx402 branch below.
+_UNFREEZE_ANSWER_WINDOWS = (
+    "`/unfreeze` (or `/startx402`) lifts the wallet freeze, so payments can go through again. It works only in VOOL "
+    "on this PC, and only after you approve the Windows prompt it opens; if you decline, payments stay frozen. Your "
+    "per-payment and daily/weekly caps still apply, and each payment still needs your OK at an approval prompt."
+)
+
+
+def brake_question_command(user_text: str) -> str:
+    """"freeze" or "unfreeze" for a short question asking what a brake command does (/stopx402, /freeze; /unfreeze,
+    /startx402); "" otherwise. Never anything for the command itself."""
+    text = str(user_text or "")
+    if len(text) > _BRAKE_QUESTION_MAX_CHARS or is_brake_command(text):
+        return ""
+    match = _BRAKE_QUESTION_RE.match(text)
+    if match is None:
+        return ""
+    command = match.group("command").lower()
+    return "unfreeze" if ("unfreeze" in command or "start" in command) else "freeze"
+
+
+def is_brake_question(user_text: str) -> bool:
+    """True for a short question asking what a brake command does. Never true for the command itself."""
+    return bool(brake_question_command(user_text))
+
+
+def _on_windows() -> bool:
+    """Whether the Windows wording applies (patched by tests through windows_write_gate._IS_WINDOWS)."""
+    try:
+        from core import windows_write_gate
+    except Exception:
+        return False
+    return windows_write_gate.active()
+
+
+def _say(mac: str, windows: str) -> str:
+    """On Windows the brake is the wallet freeze /unfreeze lifts; off Windows the Mac text, unchanged."""
+    return windows if _on_windows() else mac
+
+
 def _response(text: str, *, intent: str, success: bool = True) -> dict[str, Any]:
     return {
         "response": text,
@@ -274,14 +328,22 @@ def maybe_handle_agent_brake(
             )
         if was_frozen:
             return _response(
-                "x402 spending was already frozen. No payment or .null registration can go "
-                "through until you resume. Say /startx402 to resume.",
+                _say(
+                    "x402 spending was already frozen. No payment or .null registration can go "
+                    "through until you resume. Say /startx402 to resume.",
+                    "Payments were already frozen: the wallet freeze is on. No payment or .null "
+                    "registration can go through until you lift it. Type /unfreeze to lift it.",
+                ),
                 intent="agent_brake_stop",
             )
         return _response(
-            "x402 agent stopped. Spending is now frozen -- no x402 payment or .null "
-            "registration can go through until you resume. Your assistant and local model keep "
-            "running. Say /startx402 to resume.",
+            _say(
+                "x402 agent stopped. Spending is now frozen -- no x402 payment or .null "
+                "registration can go through until you resume. Your assistant and local model keep "
+                "running. Say /startx402 to resume.",
+                "The wallet freeze is on. No payment or .null registration can go through until you "
+                "lift it. Your assistant and local model keep running. Type /unfreeze to lift it.",
+            ),
             intent="agent_brake_stop",
         )
 
@@ -292,8 +354,12 @@ def maybe_handle_agent_brake(
         # spending frozen.
         if not owner_local:
             return _response(
-                "Resuming spending can only be done from your own local session. Spending "
-                "stays frozen. Say /startx402 from your local VOOL session to resume.",
+                _say(
+                    "Resuming spending can only be done from your own local session. Spending "
+                    "stays frozen. Say /startx402 from your local VOOL session to resume.",
+                    "The wallet freeze can only be lifted from your own local session, so payments "
+                    "stay frozen. Type /unfreeze in VOOL on this PC to lift it.",
+                ),
                 intent="agent_brake_start",
                 success=False,
             )
@@ -310,8 +376,12 @@ def maybe_handle_agent_brake(
             )
         if not granted:
             return _response(
-                "Resume was declined at the OS prompt, so spending stays frozen. Say /startx402 "
-                "and approve the prompt when you want to resume.",
+                _say(
+                    "Resume was declined at the OS prompt, so spending stays frozen. Say /startx402 "
+                    "and approve the prompt when you want to resume.",
+                    "Lifting the wallet freeze was declined at the Windows prompt, so payments stay "
+                    "frozen. Type /unfreeze and approve the prompt when you want to lift it.",
+                ),
                 intent="agent_brake_start",
                 success=False,
             )
@@ -327,13 +397,32 @@ def maybe_handle_agent_brake(
             )
         if not was_frozen:
             return _response(
-                "x402 spending was already active. Per-tx and daily/weekly caps still apply.",
+                _say(
+                    "x402 spending was already active. Per-tx and daily/weekly caps still apply.",
+                    "The wallet freeze was already off, so payments are already active. Per-payment "
+                    "and daily/weekly caps still apply.",
+                ),
                 intent="agent_brake_start",
             )
         return _response(
-            "x402 agent resumed. Spending is unfrozen; your per-tx and daily/weekly caps still "
-            "apply, and each spend is still gated by an OS approval prompt.",
+            _say(
+                "x402 agent resumed. Spending is unfrozen; your per-tx and daily/weekly caps still "
+                "apply, and each spend is still gated by an OS approval prompt.",
+                "Wallet freeze lifted. Payments can go through again; your per-payment and "
+                "daily/weekly caps still apply, and each payment still needs your OK at an approval "
+                "prompt.",
+            ),
             intent="agent_brake_start",
         )
+
+    asked = brake_question_command(text) if _on_windows() else ""
+    if asked == "freeze":
+        # Answers only; nothing is frozen or lifted. The wording is the grounded Windows answer, kept in one place.
+        from core.web0_project_grounding import _stopx402_control_answer
+
+        return _response(_stopx402_control_answer(), intent="vool_stopx402_control")
+    if asked == "unfreeze":
+        # Answers only: no consent prompt opens and nothing is lifted.
+        return _response(_UNFREEZE_ANSWER_WINDOWS, intent="vool_unfreeze_control")
 
     return None

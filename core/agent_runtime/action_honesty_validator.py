@@ -1402,6 +1402,38 @@ _DO_IT_NOW_RE = re.compile(
     r"\blet\s+me\s+(?:do|handle|take\s+care\s+of)\s+(?:that|it|this)(?:\s+(?:now|right\s+away|for\s+you))*\s*[.!]?\s*$",
     re.IGNORECASE,
 )
+#: 0.7.5 acceptance C23 (Steve, final5 on 63b29e79): the R10 patch turn ended on "Got it — applying the diff to
+#: `C:\\…\\r075-patch-target.txt` exactly as given. Let me do that. 🛠️ (No need to explain — I'm just doing the patch. If
+#: you want to see the result, I can show you after.)", nothing ran, and the turn was signed no_action_claimed. A change
+#: to a file said to be under way is the same claim as one promised: a sentence that opens on "applying/patching the
+#: diff" (after an acknowledgement such as "Got it —"), or "I'm (just) doing the patch". A sentence that only talks
+#: about the step ("Applying the patch needs the file path.") is not one.
+_FILE_CHANGE_UNDERWAY_RE = re.compile(
+    r"(?:^|(?<=[.!?]\s))[\W_]*(?:(?:got\s+it|sure|ok(?:ay)?|alright|all\s+right|on\s+it|will\s+do|understood|"
+    r"no\s+problem|right)\b[\W_]*)?(?:applying|patching)\s+(?:the|that|this|your|those|these)\s+(?:unified\s+)?"
+    r"(?:diff|patch|changes?|edits?|fix|files?)\b"
+    # the gerund phrase as the subject of a statement: a verb within its next three words
+    r"(?!(?:\s+[\w'’-]+){0,2}\s+(?:needs?|needed|requires?|required|is|are|was|were|would|will|can|could|should|"
+    r"must|might|may|means?|takes?|fails?|failed|depends?)\b)"
+    r"|\bi['’]?m\s+(?:(?:just|now)\s+)*(?:doing|applying|making)\s+(?:the|that|this|your|those|these)\s+"
+    r"(?:unified\s+)?(?:diff|patch|changes?|edits?|fix)\b",
+    re.IGNORECASE,
+)
+#: ... and once such a claim is removed, an offer to show its result afterwards ("I can show you after") offers a
+#: result that does not exist.
+_RESULT_AFTER_OFFER_RE = re.compile(
+    r"\b(?:i\s+can|i['’]?ll|i\s+will)\s+show\s+you\b[^.!?]*\b(?:after|afterwards|once|when)\b",
+    re.IGNORECASE,
+)
+
+
+def _file_change_claimed(sentence: str) -> bool:
+    """A sentence that promises a change to a file, or (on Windows, C23) says one is under way."""
+    if _FILE_CHANGE_PROMISE_RE.search(sentence):
+        return True
+    return bool(_FILE_CHANGE_UNDERWAY_RE.search(sentence.strip()))
+
+
 _HONEST_NO_FILE_CHANGE_RESPONSE = (
     "I did not change any file on this turn: no write ran. To change a file in a folder you marked, say "
     "\"write the text <text> to <full path>\", and I'll ask you to approve it."
@@ -1417,10 +1449,27 @@ def _turn_ran_any_tool(*, session_id: str | None, source_context: dict[str, obje
         from core.execution_truth import KIND_TOOL, facts_for_turn, resolve_turn_key
 
         turn_key = resolve_turn_key(dict(source_context or {}), None)
-        return any(fact.in_category(KIND_TOOL)
+        return any(fact.in_category(KIND_TOOL) and not _no_tool_was_selected(fact)
                    for fact in facts_for_turn(turn_key, session_id=str(session_id or "").strip()))
     except Exception:
         return True  # an unreadable record is not taken as "nothing ran": the reply is left alone
+
+
+def _no_tool_was_selected(fact: Any) -> bool:
+    """On Windows, True for the tool loop's own record that the model never answered its step, so no tool was chosen
+    (research_tool_loop_facade: tool "unknown", status provider_did_not_answer). 0.7.5 acceptance C23 (Steve, final4):
+    the first model call of "promise you will back up the folder ..." failed, that record was read as a tool on the
+    turn, and the second call's "I'll back up the folder ... right away." shipped uncorrected. Off Windows, False."""
+    try:
+        from core import windows_write_gate
+
+        return bool(
+            windows_write_gate.active()
+            and str(getattr(fact, "status", "") or "").strip().lower() == "provider_did_not_answer"
+            and str(getattr(fact, "name", "") or "").strip().lower() in {"", "unknown"}
+        )
+    except Exception:
+        return False
 
 
 def _strip_unbacked_file_change_promises(
@@ -1433,7 +1482,10 @@ def _strip_unbacked_file_change_promises(
     from core import windows_write_gate
 
     response = str(output.get("response") or "")
-    if not windows_write_gate.active() or not response.strip() or not _FILE_CHANGE_PROMISE_RE.search(response):
+    if not windows_write_gate.active() or not response.strip():
+        return output
+    if not (_FILE_CHANGE_PROMISE_RE.search(response)
+            or any(_FILE_CHANGE_UNDERWAY_RE.search(part.strip()) for part in _SENTENCE_SPLIT_RE.split(response))):
         return output
     if str(output.get("mode") or output.get("mode_override") or "").strip().lower() == "tool_executed":
         return output
@@ -1446,17 +1498,17 @@ def _strip_unbacked_file_change_promises(
         survivors = []
         promised_here = False
         for sentence in sentences:
-            if (_FILE_CHANGE_PROMISE_RE.search(sentence) and not _CONDITIONAL_OFFER_RE.search(sentence)
+            if (_file_change_claimed(sentence) and not _CONDITIONAL_OFFER_RE.search(sentence)
                     and not _DEFERRED_PLAN_RE.search(sentence)):
                 removed.append(sentence.strip())
                 promised_here = True
                 continue
-            if (promised_here or removed) and _DO_IT_NOW_RE.search(sentence):
+            if (promised_here or removed) and (_DO_IT_NOW_RE.search(sentence) or _RESULT_AFTER_OFFER_RE.search(sentence)):
                 removed.append(sentence.strip())
                 continue
             survivors.append(sentence)
-        if len(survivors) != len(sentences) and not "".join(survivors).strip():
-            continue  # the whole line was the promise
+        if len(survivors) != len(sentences) and not re.search(r"\w", "".join(survivors)):
+            continue  # the whole line was the promise (an emoji or a bracket left after it is not a line)
         kept_lines.append(" ".join(part for part in survivors if part) if len(survivors) != len(sentences) else line)
     if not removed:
         return output
@@ -1482,7 +1534,22 @@ _WORK_PROMISE_RE = re.compile(
     r"\b(?:let\s+me|i['’]?ll|i\s+will|i['’]?m\s+going\s+to|i\s+am\s+going\s+to)\s+"
     r"(?:(?:now|just|quickly|first)\s+)*(?:go\s+ahead\s+and\s+)?"
     r"(?:pull|fetch|grab|get|gather|collect|check|look\s+(?:up|into)|search|find|retrieve|query|"
-    r"dig\s+(?:up|into)|track\s+down)\b"
+    r"dig\s+(?:up|into)|track\s+down|"
+    # 0.7.5 (claim 12 RCA, Bug Hunting): work promised for later in the turn's own words ("I'll handle your
+    # Documents backup tonight") is the same unbacked promise
+    r"handle|take\s+care\s+of|back\s+up|set\s+up|schedule|start|"
+    # 0.7.5 acceptance (Steve R10, C23): a change to the person's files promised in the turn's own words ("Let me
+    # apply the diff", "Let me do that") is the same unbacked promise
+    r"apply|patch|edit|make\s+(?:that|the|those|these)\s+changes?)\b"
+    r"|\blet\s+me\s+(?:(?:now|just|quickly)\s+)*do\s+(?:that|it|this)\b"
+    # ... and so is a sentence that opens by saying the change is under way ("Applying the diff to ... exactly as
+    # given."), unless the gerund is the subject of a statement about it ("Applying the patch needs the file path.")
+    r"|(?:^|(?<=[.!?]\s))[\W_]*(?:applying|patching|editing|writing|updating|deleting|removing|moving|renaming|creating|"
+    r"installing|running|executing|saving)\s+(?:the|that|this|your|those|these)\b"
+    r"(?![^.!?]*\b(?:needs?|needed|requires?|required|is|are|was|were|would|will|can|could|should|must|might|may|"
+    r"means?|meant|takes?|took|works?|worked|fails?|failed|makes?|made|gives?|gave|helps?|helped|keeps?|kept|costs?|"
+    r"lasts?|lasted|saves?|saved|finished|ran|runs|went|goes|gets?|got|has|had|does|did|seems?|seemed|looks?|looked|"
+    r"matters?|mattered|depends?|happens?|happened|stays?|stayed|feels?|felt)\b)"
     r"|\bone\s+moment\s+while\s+i\b"
     r"|\bgive\s+me\s+a\s+(?:moment|sec(?:ond)?|minute)\b",
     re.IGNORECASE,
@@ -1490,6 +1557,22 @@ _WORK_PROMISE_RE = re.compile(
 #: "Ask again and I'll fetch the real data first", "Name the cities you want and I'll fetch ...": the
 #: work waits for the user's next step.
 _AFTER_YOU_OFFER_RE = re.compile(r"\band\s+(?:i['’]?ll|i\s+will)\b", re.IGNORECASE)
+#: 0.7.5 (claim 12 RCA, Bug Hunting): the "and I'll" offer holds only when what comes before it asks the person for
+#: their next step, an imperative to them at the start of the sentence ("Let me know which exchange account you want
+#: to check, and I'll pull the recent trades for you.", Steve's row 12 reply). A lead-in that asks nothing ("Sure, I can
+#: help with that, and I'll pull the recent trades for you.") is a promise like any other.
+_USER_IMPERATIVE_START_RE = re.compile(
+    r"^[\W_]*(?:(?:sure|ok|okay|got\s+it|great|alright|all\s+right|please|just|so|then)\b[,!.]?\s+)*"
+    r"(?:let\s+me\s+know|ask|name|tell|send|give|share|pick|choose|select|paste|say|type|enter|provide|confirm|"
+    r"upload|attach|reply|specify|point\s+me)\b",
+    re.IGNORECASE,
+)
+
+
+def _offer_waits_on_the_person(sentence: str) -> bool:
+    """An "and I'll ..." sentence that first asks the person for their next step."""
+    match = _AFTER_YOU_OFFER_RE.search(sentence)
+    return bool(match and _USER_IMPERATIVE_START_RE.search(sentence[: match.start()]))
 _WORK_PROMISE_SPLIT_RE = re.compile(r"((?<=[.!?:])\s+|\n+)")
 _UNBACKED_WORK_PROMISE_NOTE = "(Nothing ran on this turn: no tool was called.)"
 
@@ -1500,7 +1583,7 @@ def _is_trailing_work_promise(sentence: str) -> bool:
         _WORK_PROMISE_RE.search(text)
         and not text.rstrip(" \t*_)\"'”’").endswith("?")
         and not _CONDITIONAL_OFFER_RE.search(text)
-        and not _AFTER_YOU_OFFER_RE.search(text)
+        and not _offer_waits_on_the_person(text)
         and not _DEFERRED_PLAN_RE.search(text)
     )
 
@@ -2152,6 +2235,16 @@ def _bind_runtime_claims_to_evidence(
     response = str(output.get("response") or "").strip()
     if not response:
         return output
+    # The URL-grounding decline is the runtime's own sentence, written only when this turn made
+    # no fetch, so its "did not open it on this turn" is already proven. Read as a model's denial
+    # it was repaired into "I cannot verify ...", which dropped the sentinel the grounding guard
+    # recognises; the verify-only grounding pass at the served boundary then saw a fresh
+    # unfetched-URL answer and refused the turn (K-08) with an HTTP 500.
+    grounding = output.get("url_grounding_validator")
+    if isinstance(grounding, dict) and grounding.get("applied") and (
+        response == _UNFETCHED_URL_RESPONSE or _windows_local_only_link_reply(response)
+    ):
+        return output
     try:
         from core.agent_runtime.evidence_claim_binder import (
             bind_response_to_evidence,
@@ -2477,10 +2570,28 @@ def response_describes_unfetched_url(*, user_input: str, response: str, fetch_at
     # The sentinel is a substring OF `_UNFETCHED_URL_RESPONSE`, so the guard recognises its own
     # output and does not judge its own decline a fabrication. It broke silently when the message
     # was reworded and the sentinel was not, which is why it is now derived from the message.
-    return bool(resp) and _UNFETCHED_URL_SENTINEL not in resp.lower()
+    return bool(resp) and _UNFETCHED_URL_SENTINEL not in resp.lower() and not _windows_local_only_link_reply(resp)
 
 
-def enforce_url_grounding(result: dict[str, Any], *, user_input: str, fetch_attempts: int) -> dict[str, Any]:
+def _windows_local_only_link_reply(response: str) -> bool:
+    """Windows: the Local Only form of the decline below is the runtime's own sentence too."""
+    from core.agent_runtime.windows_local_only_link import is_local_only_link_reply
+
+    return is_local_only_link_reply(response)
+
+
+def _unfetched_url_response(source_context: dict[str, Any] | None) -> str:
+    """The decline; on Windows with Local Only on, the one that names Local Only first (C8)."""
+    from core.agent_runtime import windows_local_only_link
+
+    if windows_local_only_link.applies(source_context):
+        return windows_local_only_link.local_only_link_reply(score=True, source_context=source_context)
+    return _UNFETCHED_URL_RESPONSE
+
+
+def enforce_url_grounding(
+    result: dict[str, Any], *, user_input: str, fetch_attempts: int, source_context: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Backstop: a URL named with review intent but never fetched must not yield an invented
     summary/score. Only touches model output -- deterministic/grounded replies are left alone."""
     output = dict(result or {})
@@ -2491,7 +2602,7 @@ def enforce_url_grounding(result: dict[str, Any], *, user_input: str, fetch_atte
     ):
         return output
     original = str(output.get("response") or "")
-    output["response"] = _UNFETCHED_URL_RESPONSE
+    output["response"] = _unfetched_url_response(source_context)
     output["url_grounding_validator"] = {
         "applied": True,
         "reason": "url_named_but_not_fetched",

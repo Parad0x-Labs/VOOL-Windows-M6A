@@ -2748,6 +2748,57 @@ def _recipient_question_key(context: dict[str, Any] | None) -> str:
     return f"{session}\x1f{turn}" if turn else ""
 
 
+#: Windows (0.7.5 final6, Steve at a7689b76): one turn, "please send 0.001 SOL to Phantom Card", made three proposals
+#: (pay-86bf98df, whose card was shown and sent, then pay-4c649983 and pay-89b762ea), and the reply named the last. The
+#: local model called wallet.propose again in later tool rounds. Within one turn the same send (wallet, recipient
+#: address, amount, coin and network) is proposed once: a repeat returns the proposal still waiting on its card.
+_TURN_PROPOSALS: dict[str, tuple[float, str]] = {}
+_TURN_PROPOSALS_LOCK = threading.Lock()
+_TURN_PROPOSALS_MAX = 256
+
+
+def _turn_send_key(context: dict[str, Any] | None, wallet_id: Any, destination: Any, amount_minor: Any, asset: Any,
+                   network: Any) -> str:
+    """This turn's key for one send, on Windows; "" off Windows or when the turn has no identity. The turn is the
+    served request when one is bound (every tool round and re-plan of one chat message shares it), else the turn key."""
+    turn = _recipient_question_key(context)
+    if not turn:
+        return ""
+    try:
+        from core.persistent_memory import _current_request_lineage
+
+        request = _current_request_lineage()
+    except Exception:
+        request = ""
+    if request:
+        turn = f"{turn.split(chr(31))[0]}\x1frequest:{request}"
+    return "\x1f".join((turn, str(wallet_id or ""), _recipient_value(destination), str(int(amount_minor)),
+                        str(asset or "").upper(), str(network or "")))
+
+
+def _proposed_this_turn(key: str) -> Any:
+    """The proposal this turn already made for this send, while it still waits on its card; None otherwise."""
+    if not key:
+        return None
+    with _TURN_PROPOSALS_LOCK:
+        held = _TURN_PROPOSALS.get(key)
+    if held is None or time.time() - held[0] > _RECIPIENT_QUESTION_TTL_SECONDS:
+        return None
+    from core.wallet import proposals
+
+    proposal = proposals.get_proposal(held[1])
+    return proposal if proposal is not None and proposal.state == proposals.STATE_PENDING_APPROVAL else None
+
+
+def _remember_proposed_this_turn(key: str, proposal_id: str) -> None:
+    if not key or not proposal_id:
+        return
+    with _TURN_PROPOSALS_LOCK:
+        _TURN_PROPOSALS[key] = (time.time(), proposal_id)
+        while len(_TURN_PROPOSALS) > _TURN_PROPOSALS_MAX:
+            _TURN_PROPOSALS.pop(next(iter(_TURN_PROPOSALS)))
+
+
 def _recipient_value(value: Any) -> str:
     text = str(value or "").strip()
     return text.lower() if text.lower().startswith("0x") else text
@@ -2912,6 +2963,137 @@ def _turn_user_text(context: dict[str, Any] | None) -> str | None:
     return text if isinstance(text, str) else None
 
 
+def _address_typed_this_turn(address: Any, context: dict[str, Any] | None) -> bool:
+    """Windows (0.7.5, Code Integration's 0.7.3 nit): whether `address` is a wallet address the person typed in this
+    turn's own message, whole. Such an address is their own choice, not the model's pick, so the which-one hold lets it
+    through. False with no message to read, for anything not shaped like an address, and for a part of one."""
+    from core.wallet import transfers
+
+    value = str(address or "").strip()
+    text = _turn_user_text(context)
+    if not value or text is None or not transfers.destination_family(value):
+        return False
+    fold = value.lower().startswith("0x")  # an EVM address in any case; a base58 one exactly as typed
+    pattern = r"(?<![0-9A-Za-z])" + re.escape(value) + r"(?![0-9A-Za-z])"
+    return bool(re.search(pattern, text, re.IGNORECASE if fold else 0))
+
+
+_TYPED_WALLET_ADDRESS_RE = re.compile(r"(?<![0-9A-Za-z])(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})(?![0-9A-Za-z])")
+_FENCED_BLOCK_RE = re.compile(r"(?:```|~~~).*?(?:```|~~~|\Z)", re.DOTALL)
+_NAME_SPACING_RE = re.compile(r"[\s()<>\[\]{}\"',;:]+")
+
+
+def _own_typed_words(context: dict[str, Any] | None) -> str | None:
+    """The person's own words in this turn's message: `turn_request.user_text` (core.turn_contract.TurnRequest, built
+    once per turn by `from_ingress` from that turn's input only; no earlier turn, fetched page or tool output is ever in
+    it), from the owner's own local session only, with quoted lines ("> ...") and fenced blocks taken out. None for a
+    remote or other-device turn and for a call with no message to read."""
+    from core.turn_contract import PRINCIPAL_OWNER_LOCAL
+
+    request = (context or {}).get("turn_request")
+    principal = request.get("trust_principal") if isinstance(request, dict) else getattr(request, "trust_principal", None)
+    text = _turn_user_text(context)
+    if text is None or principal != PRINCIPAL_OWNER_LOCAL:
+        return None
+    text = _FENCED_BLOCK_RE.sub("\n", text)
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
+
+
+def _typed_address_for_named_recipient(destination: Any, context: dict[str, Any] | None) -> tuple[str, str, bool]:
+    """Windows (0.7.5 C21, Steve final4 on 28c2f5d9): (the one whole wallet address the person typed this turn, the name
+    the destination gives beside it, whether that address is saved for a contact the name matches) when the destination
+    carries that address beside a name; ("", "", False) otherwise and off Windows.
+
+    With two contacts sharing a name, "send 0.01 SOL to Testy <full address>" reached the resolver as one name ("Testy
+    <address>"), which matched no single contact, so the address the person typed was never used. An address typed
+    whole in the person's own words (_own_typed_words) beside a name is used only when it is a saved wallet address of a
+    contact that name matches (display name or alias, the resolver's own name match). A name beside an address it does
+    not hold is the conflict the which-one hold exists for (and the address-poisoning shape), so the caller asks instead
+    (Security Architect, C21 review). A part of an address is not a whole token. Two typed addresses decide nothing, and
+    a destination that is only a name is left to the resolver and the which-one hold."""
+    from core import windows_write_gate
+    from core.wallet import transfers
+
+    nothing = ("", "", False)
+    value = str(destination or "").strip()
+    if not windows_write_gate.active() or not value or transfers.destination_family(value):
+        return nothing
+    text = _own_typed_words(context)
+    if text is None:
+        return nothing
+    typed: dict[str, str] = {}
+    for match in _TYPED_WALLET_ADDRESS_RE.finditer(text):
+        token = match.group(0)
+        if transfers.destination_family(token):
+            typed.setdefault(_recipient_value(token), token)
+    if len(typed) != 1:
+        return nothing
+    folded, address = next(iter(typed.items()))
+    carried = [m for m in _TYPED_WALLET_ADDRESS_RE.finditer(value) if _recipient_value(m.group(0)) == folded]
+    if not carried:
+        return nothing
+    name = _NAME_SPACING_RE.sub(" ", value[:carried[0].start()] + " " + value[carried[0].end():]).strip()
+    if not name:
+        return nothing
+    from core.contacts import names, store
+    from core.contacts.endpoints import KIND_WALLET
+
+    try:
+        contacts = store.active_contacts()
+    except Exception:
+        return address, name, False
+    saved = any(
+        names.match_tier(name, display_name=contact["display_name"], aliases=contact["aliases"])
+        and any(e.get("kind") == KIND_WALLET and _recipient_value(e.get("canonical") or e.get("value")) == folded
+                for e in contact["endpoints"])
+        for contact in contacts
+    )
+    return address, name, saved
+
+
+def _remember_typed_address_question(address: str, message: str, context: dict[str, Any] | None) -> None:
+    """Hold, for the rest of this turn, a typed address VOOL just asked about, so the model cannot answer the question
+    itself by passing that address alone (the typed-address pass in wallet.propose would otherwise let it through)."""
+    key = _recipient_question_key(context)
+    if not key:
+        return
+    now = time.monotonic()
+    with _RECIPIENT_QUESTIONS_LOCK:
+        _until, held = _RECIPIENT_QUESTIONS.get(key, (0.0, {}))
+        merged = dict(held)
+        merged.setdefault(f"typed-mismatch:{_recipient_value(address)}", message)
+        _RECIPIENT_QUESTIONS[key] = (now + _RECIPIENT_QUESTION_TTL_SECONDS, merged)
+
+
+def _windows_coin_words_on() -> bool:
+    """True on Windows: every amount a wallet tool says to the person is in its coin's units (0.7.5 C20)."""
+    from core.wallet import transfers
+
+    return bool(transfers._windows())
+
+
+def _windows_fee_words(network: str, fee_minor: Any) -> str:
+    """A network fee in the chain's own coin ("0.000005 SOL"); the wallet's units when the chain can't be read."""
+    from types import SimpleNamespace
+
+    from core.wallet import chains, transfers
+
+    try:
+        symbol = chains.native_asset(network).symbol
+    except Exception:
+        return f"{fee_minor} minor units"
+    return transfers.payment_words(SimpleNamespace(asset=symbol, amount_minor=int(fee_minor or 0), network=network))[0]
+
+
+def _windows_sol_limits(caps: dict[str, Any]) -> str:
+    """The SOL caps in SOL ("per payment 0.5 SOL, daily 2 SOL, per recipient daily 1 SOL"); "none set" when empty."""
+    from core.wallet import amounts
+
+    names = (("per_tx_minor", "per payment"), ("daily_minor", "daily"), ("per_destination_daily_minor", "per recipient daily"))
+    said = [f"{label} {amounts.format_minor(int(caps[key]), 9)} SOL" for key, label in names if caps.get(key) is not None]
+    return ", ".join(said) or "none set"
+
+
 def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: dict[str, Any] | None) -> RuntimeExecutionResult:
     """The model-facing wallet surface: status, propose, simulate, payment_status.
 
@@ -2946,6 +3128,10 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
                 f"Wallet {status.get('label') or '(unnamed)'} on {status.get('network')}: custody={status.get('custody_mode')}, public key {status.get('public_key') or '(none)'}.",
                 f"Pending approvals: {status.get('pending_approvals', 0)}. Mainnet enabled: {status.get('mainnet_enabled')}. Limits (SOL minor units): {status.get('limits') or {}}.",
             ]
+            if _windows_coin_words_on():
+                # Windows (0.7.5 C20, Steve final6): caps in SOL, never in lamports with a coin label
+                lines[1] = (f"Pending approvals: {status.get('pending_approvals', 0)}. Mainnet enabled: {status.get('mainnet_enabled')}. "
+                            f"Limits: {_windows_sol_limits(status.get('limits') or {})}.")
             last = status.get("last_receipt") or {}
             if last:
                 lines.append(f"Last receipt: proposal {last.get('proposal_id')} state={last.get('state')} tx_signature={redaction.publish_identifier(last.get('tx_signature')) or '-'}.")
@@ -2977,7 +3163,24 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
                     details={"observation": _tool_observation(intent=intent, tool_surface="wallet", ok=True, status="recipient_ambiguous")},
                 )
 
-            asked = _asked_recipient_question(str(args.get("destination") or ""), context)
+            typed_address, typed_name, typed_saved = _typed_address_for_named_recipient(args.get("destination"), context)
+            if typed_address and not typed_saved:
+                question = (f"The address you typed, {typed_address}, is not saved for {typed_name}, so I won't guess "
+                            f"which one you mean.")
+                _remember_typed_address_question(typed_address, question, context)
+                return RuntimeExecutionResult(
+                    handled=True, ok=True, status="recipient_ambiguous",
+                    response_text=(f"{question} Nothing was proposed, signed or sent. To pay that address, send it again "
+                                   f"without a name; to pay a saved contact, name only them."),
+                    details={"observation": _tool_observation(intent=intent, tool_surface="wallet", ok=True, status="recipient_ambiguous")},
+                )
+            if typed_address:
+                args = {**args, "destination": typed_address}
+            asked = _held_recipient_question({f"typed-mismatch:{_recipient_value(args.get('destination'))}"}, context)
+            if asked:
+                return _still_asked(asked)
+            typed_by_person = _address_typed_this_turn(args.get("destination"), context)
+            asked = "" if typed_by_person else _asked_recipient_question(str(args.get("destination") or ""), context)
             if asked:
                 return _still_asked(asked)
             fitted = transfers.explicit_address_hints(str(args.get("destination") or ""), chain=str(args.get("chain") or ""),
@@ -3033,16 +3236,23 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
                         choices=list(resolution.get("choices") or []) or None, suggestions=list(resolution.get("suggestions") or []) or None)},
                 )
             recipient = recipient_outcome.snapshots[0]
-            asked = _asked_about_resolved_recipient(recipient, context)
+            asked = "" if typed_by_person else _asked_about_resolved_recipient(recipient, context)
             if asked:
                 return _still_asked(asked)
             pinned_network = str(recipient.get("chain_network") or "") if recipient.get("resolution") == "contact" else ""
+            already = None
             if pilot_path:
                 # the caller path: one account on one row in the active environment, the amount parsed exactly
                 resolved = transfers.resolve_request(
                     destination=str(recipient["value"]), asset=str(args.get("asset") or ""), amount=args.get("amount"), amount_minor=args.get("amount_minor"),
                     chain=str(args.get("chain") or ""), network=str(args.get("network") or "") or pinned_network, wallet_id=str(args.get("wallet_id") or ""), source_context=context,
                 )
+                turn_send = _turn_send_key(context, resolved["wallet_id"], resolved["destination"], resolved["amount_minor"],
+                                           resolved["asset"], resolved["network"])
+                already = _proposed_this_turn(turn_send)
+            if already is not None:
+                proposal = already
+            elif pilot_path:
                 proposal = proposals.propose_transaction(
                     wallet_id=resolved["wallet_id"], destination=resolved["destination"], amount_minor=int(resolved["amount_minor"]), asset=resolved["asset"],
                     origin=proposals.ORIGIN_MODEL, memo=str(args.get("memo") or ""), idempotency_key=str(args.get("idempotency_key") or ""), source_context=context, network=resolved["network"],
@@ -3057,11 +3267,28 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
                 )
             from core.wallet import lifecycle
 
-            prepared = lifecycle.default_lifecycle(source_context=context).prepare(proposal.proposal_id)
+            prepared = already if already is not None else lifecycle.default_lifecycle(source_context=context).prepare(proposal.proposal_id)
+            if already is None and pilot_path and prepared.state == proposals.STATE_PENDING_APPROVAL:
+                _remember_proposed_this_turn(turn_send, prepared.proposal_id)
             _forget_pending_recipient_choice(context)  # a proposal was made: no question is waiting on the person
+            if prepared.state == proposals.STATE_PENDING_APPROVAL:
+                # Windows (0.7.5): the chat that proposed it hears how the payment ends (core/wallet/payment_reply_updates.py);
+                # nothing here can change the proposal's answer
+                try:
+                    from core.wallet import payment_reply_updates
+
+                    payment_reply_updates.remember_proposed(prepared.proposal_id, context)
+                except Exception:
+                    pass
             who = describe_snapshot(recipient) or prepared.destination
+            # Windows (0.7.5 C20, Steve final5): the amount in its coin ("0.001 SOL") and the chain's name, as the card
+            # shows it, never the wallet's own units ("1000000 SOL (minor units)"). Off Windows, as Mac ships it.
+            amount_words, place = (transfers.payment_words(prepared) if transfers._windows() else
+                                   (f"{prepared.amount_minor} {prepared.asset} (minor units)", prepared.network))
+            # The contact line already names the chain ("Testy · 7hfB... on Solana"): on Windows it is said once.
+            where = "" if transfers._windows() and f" on {place}" in who else f" on {place}"
             text = (
-                f"Proposal {prepared.proposal_id}: {prepared.amount_minor} {prepared.asset} (minor units) to {who} on {prepared.network}. State: {prepared.state}.\n"
+                f"Proposal {prepared.proposal_id}: {amount_words} to {who}{where}. State: {prepared.state}.\n"
                 + (f"Check before approving: {recipient['warning']}\n" if recipient.get("warning") else "")
                 + "Nothing has been signed. Approve it in your wallet with your PIN, biometric or external wallet; I cannot approve, sign or broadcast."
             )
@@ -3114,7 +3341,9 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
 
                 prepared = lifecycle.default_lifecycle(source_context=context).prepare(proposal.proposal_id)
                 simulation = dict(prepared.simulation or {})
-            text = f"Simulation for {proposal.proposal_id} {'succeeded' if simulation.get('ok') else 'did not pass'} (fee {simulation.get('fee_minor', 0)} minor units). Nothing was signed and nothing was sent."
+            fee_words = (_windows_fee_words(proposal.network, simulation.get("fee_minor", 0)) if _windows_coin_words_on()
+                         else f"{simulation.get('fee_minor', 0)} minor units")
+            text = f"Simulation for {proposal.proposal_id} {'succeeded' if simulation.get('ok') else 'did not pass'} (fee {fee_words}). Nothing was signed and nothing was sent."
             return RuntimeExecutionResult(handled=True, ok=True, status="simulate_only", response_text=text, details={"simulation": simulation, "observation": _tool_observation(intent=intent, tool_surface="wallet", ok=True, status="simulate_only", proposal_id=proposal.proposal_id)})
         from core.wallet import transfers
 
@@ -3129,9 +3358,17 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
             if transfer.get("explorer_url"):
                 text += f" {transfer['explorer_link_text']}: {transfer['explorer_url']}"
             return RuntimeExecutionResult(handled=True, ok=True, status="ok", response_text=text, details={"proposal": proposal.to_dict(), "transfer": transfer, "observation": _tool_observation(intent=intent, tool_surface="wallet", ok=True, status="ok", proposal_id=proposal.proposal_id, state=transfer["state"])})
-        text = f"{proposal.proposal_id}: state={proposal.state}, tx_signature={redaction.publish_identifier(proposal.tx_signature) or '-'}, network={proposal.network}, amount={proposal.amount_minor} {proposal.asset} to {proposal.destination}."
+        # Windows (0.7.5 C20, Steve final6 at a7689b76): "amount=1000000 SOL" was lamports under the coin's name while the
+        # card said 0.001 SOL. On Windows the amount is in its coin and the network is named; off Windows, as Mac ships it.
+        amount_words, place = (transfers.payment_words(proposal) if _windows_coin_words_on()
+                               else (f"{proposal.amount_minor} {proposal.asset}", proposal.network))
+        text = f"{proposal.proposal_id}: state={proposal.state}, tx_signature={redaction.publish_identifier(proposal.tx_signature) or '-'}, network={place}, amount={amount_words} to {proposal.destination}."
         if proposal.state == proposals.STATE_PENDING_APPROVAL:
             text += " Awaiting the owner's approval; nothing has been signed."
+            if _windows_coin_words_on():
+                # Steve final6: the model checked the proposal it had just made, and the turn ended on this tool's line.
+                # A payment waiting on its card is said as the proposal reply says it, so either path reads the same.
+                text = transfers.pending_approval_reply(proposal.proposal_id) or text
         elif proposal.state == proposals.STATE_CONFIRMED:
             text += " Confirmed on the network."
         return RuntimeExecutionResult(handled=True, ok=True, status="ok", response_text=text, details={"proposal": proposal.to_dict(), "observation": _tool_observation(intent=intent, tool_surface="wallet", ok=True, status="ok", proposal_id=proposal.proposal_id, state=proposal.state)})
@@ -4096,6 +4333,31 @@ def execute_runtime_tool(
     workspace root the dispatch resolves against is replaced by that workspace, so even an
     approved builder seat cannot reach the operator's checkout through a relative path.
     """
+    # Remote-turn fence: a turn the server stamped as NOT the owner's own session (a request from
+    # another device on the network, a paired phone, a channel) can chat and read public
+    # information, never reach this computer's files, notes, mail, accounts or settings.
+    from core.request_trust import REMOTE_TURN_REFUSAL_TEXT, remote_turn_tool_refusal
+
+    remote_refusal = remote_turn_tool_refusal(intent, source_context)
+    if remote_refusal:
+        return RuntimeExecutionResult(
+            handled=True,
+            ok=False,
+            status=remote_refusal,
+            response_text=REMOTE_TURN_REFUSAL_TEXT,
+            details={
+                "reason": remote_refusal,
+                "executed": False,
+                "observation": _tool_observation(
+                    intent=intent,
+                    tool_surface="owner_local_gate",
+                    ok=False,
+                    status=remote_refusal,
+                    reason=remote_refusal,
+                ),
+            },
+        )
+
     # On Windows, a path naming a share, a device or no full local folder is refused before the
     # agent-team gate and the council fence, which both resolve the paths a call names: on Windows a
     # lookup of `\\host\share` is already the SMB connection. Seats, code-task steps and sub-tasks
@@ -4632,13 +4894,45 @@ def _web_fetch(arguments: dict[str, Any], *, source_context: dict[str, Any] | No
     # reported into the owning turn's ledger BEFORE any socket opens. A refusal
     # surfaces as the tool's existing "disabled by policy" result shape.
     from core.remote_fetch_policy import RemoteFetchRefusedError, open_remote
+    from core.remote_turn_fetch import RemoteTurnTargetRefused, open_public_only
+    from core.request_trust import turn_is_remote
 
-    request = urllib.request.Request(url, headers={"User-Agent": "VOOL-runtime/1.0", "Accept": "text/html,text/plain,*/*"})
+    def _request(target: str) -> urllib.request.Request:
+        return urllib.request.Request(target, headers={"User-Agent": "VOOL-runtime/1.0", "Accept": "text/html,text/plain,*/*"})
+
+    # A turn from another device reads the public internet only: never this computer's own
+    # services or the owner's private network, checked after DNS and on every redirect hop.
+    remote_turn = turn_is_remote(source_context)
     try:
-        with open_remote(request, timeout=timeout_seconds) as response:
+        opened = (
+            open_public_only(url, make_request=_request, timeout=timeout_seconds)
+            if remote_turn
+            else open_remote(_request(url), timeout=timeout_seconds)
+        )
+        with opened as response:
             final_url = str(response.geturl() or url)
             content_type = str(response.headers.get("content-type") or "").strip()
             body = response.read(max_bytes + 1)
+    except RemoteTurnTargetRefused as refused:
+        return RuntimeExecutionResult(
+            handled=True,
+            ok=False,
+            status="private_target_refused",
+            response_text=(
+                f"Web fetch did not open `{refused.url}`: from another device VOOL only opens public web "
+                "addresses, not this computer or its local network."
+            ),
+            details={
+                "observation": _tool_observation(
+                    intent="web.fetch",
+                    tool_surface="web",
+                    ok=False,
+                    status="private_target_refused",
+                    url=url,
+                    reason=refused.reason,
+                ),
+            },
+        )
     except RemoteFetchRefusedError:
         return RuntimeExecutionResult(
             handled=True,

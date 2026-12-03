@@ -182,7 +182,7 @@ def test_the_research_fallback_still_serves_ordinary_air_weather(monkeypatch) ->
         def read(self, *args):
             return b"{}"
 
-    def _open(request, timeout=None):
+    def _open(request, timeout=None, **_kwargs):
         opened.append(request)
         return _Response()
 

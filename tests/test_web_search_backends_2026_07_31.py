@@ -210,7 +210,7 @@ def test_a_transient_http_status_is_retried_once(monkeypatch, code: int) -> None
         def __exit__(self, *a):
             return False
 
-    def _urlopen(req, timeout=None):
+    def _urlopen(req, timeout=None, **_kwargs):
         attempts["n"] += 1
         if attempts["n"] == 1:
             raise urllib.error.HTTPError("u", code, "transient", {}, None)  # type: ignore[arg-type]
@@ -241,7 +241,7 @@ def test_a_second_consecutive_transient_failure_surfaces_after_exactly_one_retry
     fetch_thread = threading.get_ident()
     real_sleep = time.sleep
 
-    def _urlopen(req, timeout=None):
+    def _urlopen(req, timeout=None, **_kwargs):
         attempts["n"] += 1
         raise urllib.error.HTTPError("u", 503, "still transient", {}, None)  # type: ignore[arg-type]
 
@@ -267,7 +267,7 @@ def test_a_real_refusal_is_not_retried(monkeypatch) -> None:
     # 403/404 mean the endpoint is refusing us; retrying only burns the turn budget.
     attempts = {"n": 0}
 
-    def _urlopen(req, timeout=None):
+    def _urlopen(req, timeout=None, **_kwargs):
         attempts["n"] += 1
         raise urllib.error.HTTPError("u", 403, "forbidden", {}, None)  # type: ignore[arg-type]
 
