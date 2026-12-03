@@ -2748,6 +2748,57 @@ def _recipient_question_key(context: dict[str, Any] | None) -> str:
     return f"{session}\x1f{turn}" if turn else ""
 
 
+#: Windows (0.7.5 final6, Steve at a7689b76): one turn, "please send 0.001 SOL to Phantom Card", made three proposals
+#: (pay-86bf98df, whose card was shown and sent, then pay-4c649983 and pay-89b762ea), and the reply named the last. The
+#: local model called wallet.propose again in later tool rounds. Within one turn the same send (wallet, recipient
+#: address, amount, coin and network) is proposed once: a repeat returns the proposal still waiting on its card.
+_TURN_PROPOSALS: dict[str, tuple[float, str]] = {}
+_TURN_PROPOSALS_LOCK = threading.Lock()
+_TURN_PROPOSALS_MAX = 256
+
+
+def _turn_send_key(context: dict[str, Any] | None, wallet_id: Any, destination: Any, amount_minor: Any, asset: Any,
+                   network: Any) -> str:
+    """This turn's key for one send, on Windows; "" off Windows or when the turn has no identity. The turn is the
+    served request when one is bound (every tool round and re-plan of one chat message shares it), else the turn key."""
+    turn = _recipient_question_key(context)
+    if not turn:
+        return ""
+    try:
+        from core.persistent_memory import _current_request_lineage
+
+        request = _current_request_lineage()
+    except Exception:
+        request = ""
+    if request:
+        turn = f"{turn.split(chr(31))[0]}\x1frequest:{request}"
+    return "\x1f".join((turn, str(wallet_id or ""), _recipient_value(destination), str(int(amount_minor)),
+                        str(asset or "").upper(), str(network or "")))
+
+
+def _proposed_this_turn(key: str) -> Any:
+    """The proposal this turn already made for this send, while it still waits on its card; None otherwise."""
+    if not key:
+        return None
+    with _TURN_PROPOSALS_LOCK:
+        held = _TURN_PROPOSALS.get(key)
+    if held is None or time.time() - held[0] > _RECIPIENT_QUESTION_TTL_SECONDS:
+        return None
+    from core.wallet import proposals
+
+    proposal = proposals.get_proposal(held[1])
+    return proposal if proposal is not None and proposal.state == proposals.STATE_PENDING_APPROVAL else None
+
+
+def _remember_proposed_this_turn(key: str, proposal_id: str) -> None:
+    if not key or not proposal_id:
+        return
+    with _TURN_PROPOSALS_LOCK:
+        _TURN_PROPOSALS[key] = (time.time(), proposal_id)
+        while len(_TURN_PROPOSALS) > _TURN_PROPOSALS_MAX:
+            _TURN_PROPOSALS.pop(next(iter(_TURN_PROPOSALS)))
+
+
 def _recipient_value(value: Any) -> str:
     text = str(value or "").strip()
     return text.lower() if text.lower().startswith("0x") else text
@@ -3189,12 +3240,19 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
             if asked:
                 return _still_asked(asked)
             pinned_network = str(recipient.get("chain_network") or "") if recipient.get("resolution") == "contact" else ""
+            already = None
             if pilot_path:
                 # the caller path: one account on one row in the active environment, the amount parsed exactly
                 resolved = transfers.resolve_request(
                     destination=str(recipient["value"]), asset=str(args.get("asset") or ""), amount=args.get("amount"), amount_minor=args.get("amount_minor"),
                     chain=str(args.get("chain") or ""), network=str(args.get("network") or "") or pinned_network, wallet_id=str(args.get("wallet_id") or ""), source_context=context,
                 )
+                turn_send = _turn_send_key(context, resolved["wallet_id"], resolved["destination"], resolved["amount_minor"],
+                                           resolved["asset"], resolved["network"])
+                already = _proposed_this_turn(turn_send)
+            if already is not None:
+                proposal = already
+            elif pilot_path:
                 proposal = proposals.propose_transaction(
                     wallet_id=resolved["wallet_id"], destination=resolved["destination"], amount_minor=int(resolved["amount_minor"]), asset=resolved["asset"],
                     origin=proposals.ORIGIN_MODEL, memo=str(args.get("memo") or ""), idempotency_key=str(args.get("idempotency_key") or ""), source_context=context, network=resolved["network"],
@@ -3209,7 +3267,9 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
                 )
             from core.wallet import lifecycle
 
-            prepared = lifecycle.default_lifecycle(source_context=context).prepare(proposal.proposal_id)
+            prepared = already if already is not None else lifecycle.default_lifecycle(source_context=context).prepare(proposal.proposal_id)
+            if already is None and pilot_path and prepared.state == proposals.STATE_PENDING_APPROVAL:
+                _remember_proposed_this_turn(turn_send, prepared.proposal_id)
             _forget_pending_recipient_choice(context)  # a proposal was made: no question is waiting on the person
             if prepared.state == proposals.STATE_PENDING_APPROVAL:
                 # Windows (0.7.5): the chat that proposed it hears how the payment ends (core/wallet/payment_reply_updates.py);
