@@ -80,7 +80,16 @@ def test_handlers_propose_prepare_simulate_and_report_without_touching_a_key(wal
     simulated = _wallet_model_tool("wallet.simulate", {"proposal_id": proposal_id}, {"session_id": "s1"})
     assert simulated.ok and "fee" in simulated.response_text.lower() and "nothing was signed" in simulated.response_text.lower()
     pending = _wallet_model_tool("wallet.payment_status", {"proposal_id": proposal_id}, {"session_id": "s1"})
-    assert pending.ok and "pending_approval" in pending.response_text
+    from core import windows_write_gate
+
+    if windows_write_gate.active():
+        # Windows (0.7.5 C20, Jesse's test-contract OK): a waiting payment's status is the person's sentence, as the
+        # proposal reply says it; the state is in the data, the amount is in the coin, and nothing was signed.
+        assert pending.ok and pending.details["proposal"]["state"] == proposals.STATE_PENDING_APPROVAL
+        assert pending.response_text.startswith("The payment is waiting for your approval: 0.0000012 SOL to "), pending.response_text
+        assert "Nothing has been signed or sent yet." in pending.response_text and "1200" not in pending.response_text
+    else:
+        assert pending.ok and "pending_approval" in pending.response_text
     # arguments that try to smuggle an approval are not in the schema -> refused by the dispatcher whitelist, and the handler ignores them anyway
     smuggled = _wallet_model_tool("wallet.propose", {"destination": DESTINATION, "amount_minor": 1, "asset": "SOL", "approve": True, "pin": PIN}, {"session_id": "s1"})
     assert smuggled.ok and proposals.get_proposal(smuggled.details["observation"]["proposal_id"]).state == proposals.STATE_PENDING_APPROVAL
