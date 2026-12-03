@@ -158,6 +158,13 @@ def update_text(proposal: Any, state: str, *, tx_id: str = "") -> str:
             link = transfers.explorer_url(chains.resolve_network(proposal.network), tx_id)
         except Exception:
             link = ""
+        if link:
+            # Steve, 0.7.5 final6 (a7689b76): the link read "solscan.io/tx/[redacted-key]". A transaction signature has
+            # the shape of a secret key, so the transcript's redactor masked it. The settlement's own signature is
+            # public: the wallet says so (redaction.publish_identifier), as its other replies with a signature do.
+            from core.wallet import redaction
+
+            redaction.publish_identifier(tx_id)
         return (f"Update: the payment went through. {amount} to {payment_review.short_address(proposal.destination)} on "
                 f"{place} is confirmed by the network." + (f" Transaction: {link}" if link else ""))
     if state == transfers.STATE_FAILED_ON_CHAIN:
