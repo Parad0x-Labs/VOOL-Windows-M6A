@@ -3014,6 +3014,35 @@ def _remember_typed_address_question(address: str, message: str, context: dict[s
         _RECIPIENT_QUESTIONS[key] = (now + _RECIPIENT_QUESTION_TTL_SECONDS, merged)
 
 
+def _windows_coin_words_on() -> bool:
+    """True on Windows: every amount a wallet tool says to the person is in its coin's units (0.7.5 C20)."""
+    from core.wallet import transfers
+
+    return bool(transfers._windows())
+
+
+def _windows_fee_words(network: str, fee_minor: Any) -> str:
+    """A network fee in the chain's own coin ("0.000005 SOL"); the wallet's units when the chain can't be read."""
+    from types import SimpleNamespace
+
+    from core.wallet import chains, transfers
+
+    try:
+        symbol = chains.native_asset(network).symbol
+    except Exception:
+        return f"{fee_minor} minor units"
+    return transfers.payment_words(SimpleNamespace(asset=symbol, amount_minor=int(fee_minor or 0), network=network))[0]
+
+
+def _windows_sol_limits(caps: dict[str, Any]) -> str:
+    """The SOL caps in SOL ("per payment 0.5 SOL, daily 2 SOL, per recipient daily 1 SOL"); "none set" when empty."""
+    from core.wallet import amounts
+
+    names = (("per_tx_minor", "per payment"), ("daily_minor", "daily"), ("per_destination_daily_minor", "per recipient daily"))
+    said = [f"{label} {amounts.format_minor(int(caps[key]), 9)} SOL" for key, label in names if caps.get(key) is not None]
+    return ", ".join(said) or "none set"
+
+
 def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: dict[str, Any] | None) -> RuntimeExecutionResult:
     """The model-facing wallet surface: status, propose, simulate, payment_status.
 
@@ -3048,6 +3077,10 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
                 f"Wallet {status.get('label') or '(unnamed)'} on {status.get('network')}: custody={status.get('custody_mode')}, public key {status.get('public_key') or '(none)'}.",
                 f"Pending approvals: {status.get('pending_approvals', 0)}. Mainnet enabled: {status.get('mainnet_enabled')}. Limits (SOL minor units): {status.get('limits') or {}}.",
             ]
+            if _windows_coin_words_on():
+                # Windows (0.7.5 C20, Steve final6): caps in SOL, never in lamports with a coin label
+                lines[1] = (f"Pending approvals: {status.get('pending_approvals', 0)}. Mainnet enabled: {status.get('mainnet_enabled')}. "
+                            f"Limits: {_windows_sol_limits(status.get('limits') or {})}.")
             last = status.get("last_receipt") or {}
             if last:
                 lines.append(f"Last receipt: proposal {last.get('proposal_id')} state={last.get('state')} tx_signature={redaction.publish_identifier(last.get('tx_signature')) or '-'}.")
@@ -3248,7 +3281,9 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
 
                 prepared = lifecycle.default_lifecycle(source_context=context).prepare(proposal.proposal_id)
                 simulation = dict(prepared.simulation or {})
-            text = f"Simulation for {proposal.proposal_id} {'succeeded' if simulation.get('ok') else 'did not pass'} (fee {simulation.get('fee_minor', 0)} minor units). Nothing was signed and nothing was sent."
+            fee_words = (_windows_fee_words(proposal.network, simulation.get("fee_minor", 0)) if _windows_coin_words_on()
+                         else f"{simulation.get('fee_minor', 0)} minor units")
+            text = f"Simulation for {proposal.proposal_id} {'succeeded' if simulation.get('ok') else 'did not pass'} (fee {fee_words}). Nothing was signed and nothing was sent."
             return RuntimeExecutionResult(handled=True, ok=True, status="simulate_only", response_text=text, details={"simulation": simulation, "observation": _tool_observation(intent=intent, tool_surface="wallet", ok=True, status="simulate_only", proposal_id=proposal.proposal_id)})
         from core.wallet import transfers
 
@@ -3263,9 +3298,17 @@ def _wallet_model_tool(intent: str, arguments: dict[str, Any], source_context: d
             if transfer.get("explorer_url"):
                 text += f" {transfer['explorer_link_text']}: {transfer['explorer_url']}"
             return RuntimeExecutionResult(handled=True, ok=True, status="ok", response_text=text, details={"proposal": proposal.to_dict(), "transfer": transfer, "observation": _tool_observation(intent=intent, tool_surface="wallet", ok=True, status="ok", proposal_id=proposal.proposal_id, state=transfer["state"])})
-        text = f"{proposal.proposal_id}: state={proposal.state}, tx_signature={redaction.publish_identifier(proposal.tx_signature) or '-'}, network={proposal.network}, amount={proposal.amount_minor} {proposal.asset} to {proposal.destination}."
+        # Windows (0.7.5 C20, Steve final6 at a7689b76): "amount=1000000 SOL" was lamports under the coin's name while the
+        # card said 0.001 SOL. On Windows the amount is in its coin and the network is named; off Windows, as Mac ships it.
+        amount_words, place = (transfers.payment_words(proposal) if _windows_coin_words_on()
+                               else (f"{proposal.amount_minor} {proposal.asset}", proposal.network))
+        text = f"{proposal.proposal_id}: state={proposal.state}, tx_signature={redaction.publish_identifier(proposal.tx_signature) or '-'}, network={place}, amount={amount_words} to {proposal.destination}."
         if proposal.state == proposals.STATE_PENDING_APPROVAL:
             text += " Awaiting the owner's approval; nothing has been signed."
+            if _windows_coin_words_on():
+                # Steve final6: the model checked the proposal it had just made, and the turn ended on this tool's line.
+                # A payment waiting on its card is said as the proposal reply says it, so either path reads the same.
+                text = transfers.pending_approval_reply(proposal.proposal_id) or text
         elif proposal.state == proposals.STATE_CONFIRMED:
             text += " Confirmed on the network."
         return RuntimeExecutionResult(handled=True, ok=True, status="ok", response_text=text, details={"proposal": proposal.to_dict(), "observation": _tool_observation(intent=intent, tool_surface="wallet", ok=True, status="ok", proposal_id=proposal.proposal_id, state=proposal.state)})
