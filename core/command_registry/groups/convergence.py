@@ -239,6 +239,7 @@ def _handle_prefs_list(inp, ctx):
             # gate refuses web search in Local Only then (core.remote_fetch_policy). Saving the
             # switch from Settings rewrites the file and ends the unknown state.
             "local_only_block_web": local_only_block_web_state() is not False,
+            "hide_name_on_screen": p.hide_name_on_screen,
         },
         summary="User preferences",
     )

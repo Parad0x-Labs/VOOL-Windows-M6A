@@ -2912,9 +2912,12 @@
     "live.up": "Aukštyn",
     "live.upload": "Įkelti",
     "settings.row.live_browser.help": "Peržiūrėkite kiekvieną veiksmą prieš jį vykdydami. Puslapių scenarijai išjungti. Mokėkite per piniginę.",
-    "settings.row.live_browser.label": "Naršyklė"
+    "settings.row.live_browser.label": "Naršyklė",
+    "settings.row.hide_name_on_screen.label": "Slėpti mano vardą ekrane",
+    "settings.row.hide_name_on_screen.help": "Įjunkite tai prieš transliuodami ar bendrindami ekraną. Tada VOOL rodys jūsų namų aplanką kaip ~, o jūsų vardą ir kompiuterio pavadinimą kaip •••, čia ir jūsų telefone. Keičiasi tik tai, ką matote: jūsų failai, pokalbiai ir viskas, ką daro VOOL, lieka tokie patys. Tekstas, kurį rašote, neslepiamas.",
+    "settings.row.hide_name_on_screen.effect": "Taikoma iškart."
   },
-  "source_catalog_sha256": "3dc0c0c6f48b71bc267e104a8c250ead42748619d22b729bb07b2e00f43980fa",
+  "source_catalog_sha256": "b22f6617543dc2e135cdbc0da1ac957a347b1fdd15405885a228982242364112",
   "generator": {
     "engine": "GLM-5.3 (ZCode idle translation agent)",
     "status": "MACHINE_DRAFT",
@@ -2928,6 +2931,7 @@
     "standing_rule_remove_addendum": "4 standing-rule Remove keys translated by the lane author (single writer)",
     "local_only_web_switch_addendum": "3 Local Only web-search switch keys translated by the lane author (single writer)",
     "windows_setup_folder_addendum": "7 Windows setup folder-step keys translated by the lane author (single writer)",
-    "windows_chat_import_help_addendum": "1 Windows chat-import help key translated by the lane author (single writer)"
+    "windows_chat_import_help_addendum": "1 Windows chat-import help key translated by the lane author (single writer)",
+    "hide_name_on_screen_addendum": "3 keys translated by the lane author (single writer)"
   }
 }

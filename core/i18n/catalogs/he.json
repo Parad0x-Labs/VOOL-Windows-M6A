@@ -2912,9 +2912,12 @@
     "live.up": "למעלה",
     "live.upload": "להעלות",
     "settings.row.live_browser.help": "בדקו כל פעולה לפני ביצועה. סקריפטים בדפים כבויים. לתשלום השתמשו בארנק.",
-    "settings.row.live_browser.label": "דפדפן"
+    "settings.row.live_browser.label": "דפדפן",
+    "settings.row.hide_name_on_screen.label": "הסתרת השם שלי על המסך",
+    "settings.row.hide_name_on_screen.help": "הפעילו את זה לפני שאתם משדרים או משתפים את המסך. VOOL יציג אז את תיקיית הבית כ־~, ואת השם שלכם ואת שם המחשב כ־•••, כאן ובטלפון. רק מה שרואים משתנה: הקבצים, הצ׳אטים וכל מה ש־VOOL עושה נשארים אותו דבר. טקסט שאתם מקלידים לא מוסתר.",
+    "settings.row.hide_name_on_screen.effect": "חל מיד."
   },
-  "source_catalog_sha256": "3dc0c0c6f48b71bc267e104a8c250ead42748619d22b729bb07b2e00f43980fa",
+  "source_catalog_sha256": "b22f6617543dc2e135cdbc0da1ac957a347b1fdd15405885a228982242364112",
   "generator": {
     "engine": "GLM-5.3 (ZCode idle translation agent)",
     "status": "MACHINE_DRAFT",
@@ -2928,6 +2931,7 @@
     "standing_rule_remove_addendum": "4 standing-rule Remove keys translated by the lane author (single writer)",
     "local_only_web_switch_addendum": "3 Local Only web-search switch keys translated by the lane author (single writer)",
     "windows_setup_folder_addendum": "7 Windows setup folder-step keys translated by the lane author (single writer)",
-    "windows_chat_import_help_addendum": "1 Windows chat-import help key translated by the lane author (single writer)"
+    "windows_chat_import_help_addendum": "1 Windows chat-import help key translated by the lane author (single writer)",
+    "hide_name_on_screen_addendum": "3 keys translated by the lane author (single writer)"
   }
 }

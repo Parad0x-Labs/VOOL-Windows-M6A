@@ -44,6 +44,8 @@ class UserPreferences:
     # is on. Written only by the Settings prefs authority (operator principal); no chat sentence and
     # no tool sets it. Read for enforcement by `local_only_block_web_state`, which fails closed.
     local_only_block_web: bool = False
+    # "Hide my name on screen" (core/screen_privacy.py): a display-only mask for streaming. OFF by default.
+    hide_name_on_screen: bool = False
     # First-run setup (core/setup_progress.py). The flow persists ONLY these two: which steps the
     # user skipped and whether the "Complete setup" reminder was dismissed. Done-ness is never
     # stored -- it is derived from the authorities that own each value.
@@ -225,6 +227,7 @@ def load_preferences() -> UserPreferences:
             setup_dismissed=bool(raw.get("setup_dismissed", False)),
             speech_notice_dismissed=bool(raw.get("speech_notice_dismissed", False)),
             local_only_block_web=raw.get(LOCAL_ONLY_BLOCK_WEB_FIELD, False) is True,
+            hide_name_on_screen=raw.get("hide_name_on_screen") is True,
             autonomy_chosen_at=str(raw.get("autonomy_chosen_at", "") or "").strip()[:40],
         )
         return _apply_edition_clamps(prefs)
@@ -268,6 +271,7 @@ def save_preferences(prefs: UserPreferences, *, writes_local_only_block_web: boo
     payload["setup_skipped_steps"] = str(payload.get("setup_skipped_steps", "") or "").strip()[:200]
     payload["speech_notice_dismissed"] = bool(payload.get("speech_notice_dismissed", False))
     payload[LOCAL_ONLY_BLOCK_WEB_FIELD] = payload.get(LOCAL_ONLY_BLOCK_WEB_FIELD, False) is True
+    payload["hide_name_on_screen"] = payload.get("hide_name_on_screen") is True
     payload["setup_dismissed"] = bool(payload.get("setup_dismissed", False))
     payload["autonomy_chosen_at"] = str(payload.get("autonomy_chosen_at", "") or "").strip()[:40]
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

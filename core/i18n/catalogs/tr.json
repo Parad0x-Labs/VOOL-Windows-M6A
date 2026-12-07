@@ -2912,9 +2912,12 @@
     "live.up": "Yukarı",
     "live.upload": "Yükle",
     "settings.row.live_browser.help": "Her işlemi çalıştırmadan önce inceleyin. Sayfa betikleri kapalıdır. Ödemeler için cüzdanı kullanın.",
-    "settings.row.live_browser.label": "Tarayıcı"
+    "settings.row.live_browser.label": "Tarayıcı",
+    "settings.row.hide_name_on_screen.label": "Ekranda adımı gizle",
+    "settings.row.hide_name_on_screen.help": "Yayın yapmadan veya ekranınızı paylaşmadan önce bunu açın. VOOL ana klasörünüzü ~ olarak, adınızı ve bilgisayarınızın adını ••• olarak gösterir; burada ve telefonunuzda. Yalnızca gördükleriniz değişir: dosyalarınız, sohbetleriniz ve VOOL'un yaptığı her şey aynı kalır. Yazmakta olduğunuz metin gizlenmez.",
+    "settings.row.hide_name_on_screen.effect": "Hemen geçerli."
   },
-  "source_catalog_sha256": "3dc0c0c6f48b71bc267e104a8c250ead42748619d22b729bb07b2e00f43980fa",
+  "source_catalog_sha256": "b22f6617543dc2e135cdbc0da1ac957a347b1fdd15405885a228982242364112",
   "generator": {
     "engine": "GLM-5.3 (ZCode idle translation agent)",
     "status": "MACHINE_DRAFT",
@@ -2928,6 +2931,7 @@
     "standing_rule_remove_addendum": "4 standing-rule Remove keys translated by the lane author (single writer)",
     "local_only_web_switch_addendum": "3 Local Only web-search switch keys translated by the lane author (single writer)",
     "windows_setup_folder_addendum": "7 Windows setup folder-step keys translated by the lane author (single writer)",
-    "windows_chat_import_help_addendum": "1 Windows chat-import help key translated by the lane author (single writer)"
+    "windows_chat_import_help_addendum": "1 Windows chat-import help key translated by the lane author (single writer)",
+    "hide_name_on_screen_addendum": "3 keys translated by the lane author (single writer)"
   }
 }
