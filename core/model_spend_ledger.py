@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -69,6 +70,13 @@ CREATE TABLE IF NOT EXISTS model_spend_invocations (
 """
 
 
+def _finite(cap: object) -> bool:
+    try:
+        return math.isfinite(float(cap))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+
+
 def _init_table() -> None:
     ensure_schema(_SCHEMA)
 
@@ -86,7 +94,7 @@ def reserve_spend(
     amount = round(max(0.0, float(maximum_usd)), 8)
     if not model_call_id or not task_id or amount <= 0:
         raise ValueError("model_call_id, task_id, and a positive reservation are required")
-    if amount > max(0.0, float(limits.per_call_usd)):
+    if not _finite(limits.per_call_usd) or amount > max(0.0, float(limits.per_call_usd)):
         raise PermissionError("per_call_spend_cap_exceeded")
     _init_table()
     ts = datetime.now(timezone.utc).timestamp() if now is None else float(now)
@@ -104,7 +112,8 @@ def reserve_spend(
             (month_total + amount, limits.monthly_usd, "monthly_spend_cap_exceeded"),
         )
         for projected, cap, reason in checks:
-            if cap <= 0 or projected > float(cap) + 1e-9:
+            # A cap that is not a finite number refuses: NaN compares false against any total and inf has no ceiling.
+            if not _finite(cap) or cap <= 0 or projected > float(cap) + 1e-9:
                 raise PermissionError(reason)
         # The call-count cap is checked HERE, inside the BEGIN IMMEDIATE that reserves the
         # dollars, and the row inserted below is the increment. Previously the count was read
