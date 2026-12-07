@@ -1733,8 +1733,15 @@ def find_named_files(search: tuple[str, tuple[str, ...], str], *, source_context
     where = f"~/{place}" if place else "Desktop, Downloads and Documents"
     elsewhere = False
     if place:
-        home = os.path.expanduser("~")
-        root = os.path.realpath(os.path.join(home, place))
+        if windows_path_policy.active():
+            # Windows: the place is the folder the search walked (the shell's Downloads, Desktop or
+            # Documents, wherever it was moved), never USERPROFILE joined by hand.
+            from core.runtime_execution_tools import _in_machine_home
+
+            root = os.path.realpath(_in_machine_home(Path(place)))
+        else:
+            home = os.path.expanduser("~")
+            root = os.path.realpath(os.path.join(home, place))
         in_place = [path for path in matches if os.path.realpath(path).startswith(root + os.sep)]
         elsewhere = bool(matches) and not in_place
         matches = in_place or matches
