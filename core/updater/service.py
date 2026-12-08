@@ -75,6 +75,19 @@ def _newest_above(installed: str, *versions: str) -> str:
     return best
 
 
+def _unchanged_since(previous, current) -> bool:
+    """Whether nothing has written the status since `previous` was read.
+
+    Off Windows, as Mac ships it: the timestamps match. On Windows time.time() can tick only every ~15.6 ms, so a
+    status written in the same tick as `previous` (a rollback pressed during a scheduled check) carries the same
+    timestamp; the whole status must match, or the newer status would be overwritten with the old failure."""
+    from core import windows_write_gate
+
+    if windows_write_gate.active():
+        return current == previous
+    return current.updated_at == previous.updated_at
+
+
 class SkippedVersionStore:
     """`{channel: {version, failure_at}}`: the version scheduled checks never offer again after it failed."""
 
@@ -238,7 +251,7 @@ class UpdateCheckService:
             def keep_previous() -> None:
                 # Only when nothing else (a rollback pressed meanwhile) has written the status since.
                 current = self.status.load()
-                if previous is not None and current is not None and current.updated_at == previous.updated_at:
+                if previous is not None and current is not None and _unchanged_since(previous, current):
                     self.status.save(previous)
             try:
                 raw = self._fetch(self.manifest_url)
