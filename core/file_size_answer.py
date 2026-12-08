@@ -200,6 +200,26 @@ def _answer_for_folder_root(place: str) -> dict:
     return answer
 
 
+def _own_known_folder_on_windows(needle: str, place: str) -> str | None:
+    """On Windows, "my Downloads folder" (the folder named is the place itself) is the person's own known folder.
+
+    The by-name search below walks the home and then every other non-system drive. On Windows that is any data drive
+    (D:\\ and so on), so a backup or another account's "Downloads" there turned the ask into a list of folders, where
+    on a Mac the walk has only the home. None off Windows, for any other name, or when the folder cannot be read; the
+    search then runs as before."""
+    from core import windows_write_gate
+
+    if not windows_write_gate.active() or not place or needle.strip().casefold() != place.casefold():
+        return None
+    from core.runtime_execution_tools import _resolved_existing_directory, _safe_machine_roots
+
+    root = next((candidate for candidate in _safe_machine_roots() if candidate.name.casefold() == place.casefold()), None)
+    resolved = str(root) if root is not None else _resolved_existing_directory(f"~/{place}")
+    if resolved is None or not os.path.isdir(resolved):
+        return None
+    return resolved
+
+
 def _answer_for_folder_name(name: str, place: str) -> dict:
     """Resolve a folder NAME the folder family's way, then size what it found."""
     from core.authorized_tool_execution import execute_authorized_runtime_tool
@@ -218,6 +238,9 @@ def _answer_for_folder_name(name: str, place: str) -> dict:
             return _miss("I couldn't read that folder to measure it.", query=name)
         return _folder_answer(name, [_base_name(resolved)], [resolved], place=place)
     needle = phrase_name or name
+    own = _own_known_folder_on_windows(needle, place)
+    if own is not None:
+        return _folder_answer(needle, [_base_name(own)], [own], place=place)
     execution = execute_authorized_runtime_tool("machine.find_folder", {"name": needle}, source_context={})
     if execution is None or not getattr(execution, "ok", False):
         return _miss(f"I couldn't look for a folder called '{needle}' right now.", query=needle)
