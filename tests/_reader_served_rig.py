@@ -438,6 +438,10 @@ class ServedDaemon:
             env["USERPROFILE"] = str(self.machine_home)
             env["HOME"] = str(self.machine_home)
         env.update(self.env_extra)
+        if _REDIRECT_MACHINE_HOME and "HOME" in self.env_extra and "USERPROFILE" not in self.env_extra:
+            # A test that seeds its own user home names it as HOME, the Mac spelling. On Windows
+            # Path.home() reads USERPROFILE, so the daemon would look in the empty machine_home instead.
+            env["USERPROFILE"] = self.env_extra["HOME"]
         env.pop("PYTEST_CURRENT_TEST", None)
         return env
 
