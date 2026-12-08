@@ -18,7 +18,7 @@ _PROGRAM = """
 const clicks = [];
 function node(tag) {
   return {
-    tag, children: [], textContent: '', title: '', className: '', disabled: false, listeners: {},
+    tag, children: [], textContent: '', title: '', className: '', dataset: {}, disabled: false, listeners: {},
     set download(v) { this._download = v; }, get download() { return this._download; },
     setAttribute() {}, appendChild(c) { this.children.push(c); return c; }, remove() {},
     querySelector(sel) { return sel === '.msg-actions' ? this.actions : null; },

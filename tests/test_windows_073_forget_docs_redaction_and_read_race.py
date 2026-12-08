@@ -128,13 +128,14 @@ def test_windows_refuses_a_re_paste_of_the_forgotten_words(isolated_pages, windo
 
 def test_off_windows_forget_erases_the_whole_document_as_mac_does(isolated_pages, off_windows):
     from core.chat_attachments import FORGET_LINE_MARK
+    from core.memory.copies import FORGET_LIST_NOTE
 
     chat = _chat("windows-073-forget-mac-erase")
     pasted = _paste(chat, INVENTORY[:2000] + "\n" + FACT + "\n" + INVENTORY[2000:], turn="t1")
 
     handled, reply = command(isolated_pages, chat, "Forget my locker code is 4417.")
 
-    assert handled and reply == "Forget applied. Removed 1 memory entry.", reply
+    assert handled and reply == "Forget applied. Removed 1 memory entry." + " " + FORGET_LIST_NOTE, reply
     assert not _bytes_path(pasted).exists()
     assert _carried(chat) == []
     # And a re-paste is kept (the user's own), never carried into a later turn; no redaction mark anywhere.

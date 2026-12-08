@@ -154,4 +154,4 @@ def test_posix_still_uses_ps(monkeypatch):
     assert up._ps_ppid(5) == 42
     assert up._ps_command(5) == ("42",)
     assert seen[0][:3] == ["/bin/ps", "-o", "ppid="]
-    assert seen[1][:3] == ["/bin/ps", "-o", "command="]
+    assert seen[1][:4] == ["/bin/ps", "-ww", "-o", "command="]

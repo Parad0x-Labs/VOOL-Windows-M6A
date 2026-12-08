@@ -28,7 +28,7 @@ def _data() -> Path:
 
 
 def _holding(root: Path) -> list[str]:
-    return sorted(str(path.relative_to(root)) for path in root.rglob("*")
+    return sorted(path.relative_to(root).as_posix() for path in root.rglob("*")
                   if path.is_file() and NEEDLE in path.read_bytes().lower())
 
 
