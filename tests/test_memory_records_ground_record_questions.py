@@ -23,6 +23,19 @@ from core.grounding_publication import _support_rows, publication_verdict
 from core.memory_grounding import memory_record_rows, publish_memory_records_for_turn
 
 
+@pytest.fixture(autouse=True)
+def _each_turn_starts_with_no_retrieval_telemetry():
+    """A turn here retrieves nothing, so it has no withheld speakers of its own. Pytest runs every test in one context,
+    and a retrieval an earlier file ran leaves its withheld names in that context's capsule telemetry: twice on Windows
+    shard 3 (854cad2e, 09d98183) publish_memory_records_for_turn added them and returned 3, not 1. Each test starts as
+    a fresh turn does, with the telemetry reset, and leaves it reset."""
+    import core.context_retrieval as context_retrieval
+
+    context_retrieval.reset_retrieval_telemetry()
+    yield
+    context_retrieval.reset_retrieval_telemetry()
+
+
 def _lifecycle(request: str, evidence: str) -> GroundingLifecycle:
     return GroundingLifecycle(
         lifecycle_id="memory-record-turn",
