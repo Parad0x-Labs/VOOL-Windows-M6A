@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from core import plugin_lifecycle as lifecycle
+from core import plugin_package as _plugin_package
 from core.plugin_identity import identity_note, identity_refusal
 from core.plugin_package import PackageError, capture_package
 from core.plugin_paths import child_of
@@ -50,11 +51,25 @@ def _remove(path: Path) -> None:
     if not path.exists():
         return
     # Captured packages are read-only, including their directories. Only owned copies enter here.
-    for folder, directories, _files in os.walk(path, followlinks=False):
+    for folder, directories, files in os.walk(path, followlinks=False):
         Path(folder).chmod(0o700)
         if any((Path(folder) / name).is_symlink() for name in directories):
             raise lifecycle.LifecycleError("A changed plugin folder was preserved for review.")
+        _windows_writable(Path(folder), directories, files)
     shutil.rmtree(path)
+
+
+def _windows_writable(folder: Path, directories: list[str], files: list[str]) -> None:
+    """Windows refuses to delete a read-only file (WinError 5), and a captured file is sealed 0o444, so
+    an owned copy's files get their write bit back first (as plugin_package's own cleanup does). A
+    junction is never walked into or changed. Nothing changes off Windows."""
+    if not _plugin_package._WINDOWS:
+        return
+    directories[:] = [name for name in directories if not _plugin_package._is_reparse_point(folder / name)]
+    for name in files:
+        item = folder / name
+        if not item.is_symlink() and not _plugin_package._is_reparse_point(item):
+            item.chmod(0o700)
 
 
 def _remove_scratch(path: Path) -> None:
@@ -65,8 +80,9 @@ def _remove_scratch(path: Path) -> None:
         return
     if not path.exists():
         return
-    for folder, _directories, _files in os.walk(path, followlinks=False):
+    for folder, directories, files in os.walk(path, followlinks=False):
         Path(folder).chmod(0o700)
+        _windows_writable(Path(folder), directories, files)
     shutil.rmtree(path)
 
 
