@@ -257,7 +257,7 @@ def main():
     watchdog(max(.001, seconds-(time.monotonic()-started)))
     limit_memory()
     sys.path.insert(0, sys.argv[1])
-    limits = json.loads(Path('terms.json').read_text())
+    limits = json.loads(Path('terms.json').read_text(encoding='utf-8'))
     data = Path('input.bin').read_bytes()
     if len(data) > limits['max_bytes']:
         raise ValueError('input limit')

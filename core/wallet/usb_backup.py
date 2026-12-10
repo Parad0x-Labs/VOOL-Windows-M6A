@@ -137,7 +137,7 @@ def _unescape_mount(text: str) -> str:
 
 def _linux_mounts() -> list[tuple[Path, str, str]]:
     try:
-        lines = Path("/proc/self/mounts").read_text().splitlines()
+        lines = Path("/proc/self/mounts").read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
     found: list[tuple[Path, str, str]] = []

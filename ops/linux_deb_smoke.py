@@ -82,7 +82,7 @@ def smoke(deb: Path, scratch: Path, expected: str) -> None:
         raise RuntimeError(f"apt did not install vool: {status.stdout} {status.stderr}")
     if (SYSTEM_PACKAGE / "SOURCE_COMMIT").read_text().strip() != expected:
         raise RuntimeError("The .deb carries a package from the wrong source commit")
-    desktop = Path("/usr/share/applications/vool.desktop").read_text()
+    desktop = Path("/usr/share/applications/vool.desktop").read_text(encoding="utf-8")
     if "Exec=/usr/bin/vool\n" not in desktop or not os.access("/usr/bin/vool", os.X_OK):
         raise RuntimeError("The menu entry does not open /usr/bin/vool")
     own = home / ".local/share/vool"

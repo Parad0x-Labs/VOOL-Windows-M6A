@@ -179,7 +179,7 @@ class Wording:
         self.reused: list = []
         if history_path.exists():
             try:
-                data = json.loads(history_path.read_text())
+                data = json.loads(history_path.read_text(encoding="utf-8"))
                 self.seen = set(data.get("sent", []))
                 self.patterns = dict(data.get("patterns", {}))
             except Exception as exc:

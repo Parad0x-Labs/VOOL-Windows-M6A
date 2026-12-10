@@ -52,7 +52,7 @@ def default_route_interface() -> str:
             match = re.search(r"\bdev\s+(\S+)", out)
             return match.group(1) if match else ""
         try:
-            lines = Path("/proc/net/route").read_text().splitlines()[1:]
+            lines = Path("/proc/net/route").read_text(encoding="utf-8").splitlines()[1:]
         except OSError:
             return ""
         best: tuple[int, str] | None = None

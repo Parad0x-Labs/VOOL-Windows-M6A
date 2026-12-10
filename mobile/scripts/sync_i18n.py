@@ -14,7 +14,7 @@ mobile = Path(__file__).resolve().parents[1]
 root = mobile.parent / "core/i18n/catalogs"
 source = {p.stem: json.loads(p.read_text())["messages"] for p in root.glob("*.json")}
 if args.extra_file:
-    extras = json.loads(Path(args.extra_file).read_text())
+    extras = json.loads(Path(args.extra_file).read_text(encoding="utf-8"))
     for lang, values in extras.items():
         source[lang].update(values)
 common = [
