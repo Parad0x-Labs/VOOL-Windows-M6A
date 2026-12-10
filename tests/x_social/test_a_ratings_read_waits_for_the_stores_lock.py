@@ -5,7 +5,7 @@ waited, so a list asked while another request held it answered "store unreadable
 """
 from __future__ import annotations
 
-import fcntl
+import os
 import threading
 import time
 
@@ -21,6 +21,16 @@ def _hold_the_lock(seconds: float) -> threading.Event:
     held = threading.Event()
 
     def hold() -> None:
+        if os.name == 'nt':
+            # Windows has no fcntl: hold the store's lock the way the product takes it there (msvcrt).
+            from core.cross_process_lock import PublicationLock
+
+            with PublicationLock(path):
+                held.set()
+                time.sleep(seconds)
+            return
+        import fcntl
+
         with path.open('w') as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             held.set()
