@@ -64,7 +64,9 @@ CONTACTS_WORDS: tuple[tuple[str, str, int], ...] = (
 #: them: every shortcut already answers Ctrl, and on Windows its key cap says so.
 SHORTCUT_WORDS: tuple[tuple[str, str], ...] = (
     # 0.7.3: a Windows page serves IS_MAC = false, so every key-cap decision follows the Windows keyboard
-    ("var IS_MAC = /Mac|iPhone|iPad/.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '');",
+    # 0.8: Mac's detector line changed; the swap source in core/command_palette_fragment.py follows it.
+    ("var IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || (navigator.userAgentData && navigator.userAgentData.platform)"
+     " || navigator.userAgent || '');",
      "var IS_MAC = false;"),
     ("var MOD = IS_MAC ? '\u2318' : 'Ctrl+';", "var MOD = 'Ctrl+';"),   # 0.7.2: the palette rows' key caps
     ("p.newChat(); }, '\\⌘N');", "p.newChat(); }, 'Ctrl+N');"),
@@ -77,7 +79,8 @@ SHORTCUT_WORDS: tuple[tuple[str, str], ...] = (
     *((f"<kbd>' + vpCombo('{key}') + '</kbd>", f"<kbd>Ctrl+{key}</kbd>") for key in "KJ/F,"),
     # 0.7.2: the Mac page itself carries '<kbd>Ctrl+N</kbd>' (its own off-Mac hint filter), so only the drawn cap
     ("<kbd>' + vpCombo('N') + '</kbd> ' + vpHintT(", "<kbd>Ctrl+N</kbd> ' + vpHintT("),
-    ("chip.textContent = '\\u2318N';", "chip.textContent = 'Ctrl+N';"),
+    # 0.8: Mac's drawer chip picks its cap at run time; the drawer swap follows it.
+    ("chip.textContent = (isApple ? '\\u2318' : 'Ctrl+') + 'N';", "chip.textContent = 'Ctrl+N';"),
     ("toggleDrawer, '\\u2318/');", "toggleDrawer, 'Ctrl+/');"),
 )
 
