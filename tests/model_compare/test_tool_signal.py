@@ -60,4 +60,4 @@ def test_tool_only_stream_frame_cannot_be_reported_as_a_completed_comparison(tmp
             tag = os.environ.get('VOOL_DISCLOSURE_RUN_TAG', 'run')
             Path(evidence, 'comparison-tool-signal-' + tag + '.json').write_text(json.dumps({
                 'job': job, 'received': [body.decode() for body in provider.raw],
-                'marker_exists': marker.exists()}, indent=2))
+                'marker_exists': marker.exists()}, indent=2), encoding='utf-8')

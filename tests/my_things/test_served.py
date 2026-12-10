@@ -35,7 +35,7 @@ def served(home, *, online=False):
     process_log = os.environ.get("VOOL_THINGS_PROCESS_LOG")
     def record(state):
         if process_log:
-            with Path(process_log).open("a") as handle:
+            with Path(process_log).open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps({"pid": process.pid, "port": port, "state": state}) + "\n")
     record("started")
     base = f"http://127.0.0.1:{port}"

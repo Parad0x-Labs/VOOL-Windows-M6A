@@ -150,7 +150,7 @@ def test_served_native_image_rules_and_individual_image_choices(tmp_path):
                         try:body=response.json()
                         except ValueError:body={'unparsed_response':response.text()[:1000]}
                         captured.append({'status':response.status,'body':body})
-                    Path(evidence,'native-images-'+tag+'.json').write_text(json.dumps({'uploads':captured,'chips':page.locator('#attachStrip').inner_text()},indent=2))
+                    Path(evidence,'native-images-'+tag+'.json').write_text(json.dumps({'uploads':captured,'chips':page.locator('#attachStrip').inner_text()},indent=2), encoding='utf-8')
             finally:
                 try:
                     if browser:browser.close()

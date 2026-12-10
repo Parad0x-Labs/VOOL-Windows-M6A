@@ -108,7 +108,7 @@ ModelRegistry().register_manifest(m)
         result = job['results'][0]
         actual = json.loads(received.read_text())
         original = json.loads(source['body'])
-        process_record = json.loads(Path(str(received)+'.process').read_text())
+        process_record = json.loads(Path(str(received)+'.process').read_text(encoding='utf-8'))
         try:
             process = psutil.Process(process_record['pid'])
             assert process.create_time() != process_record['created'] or not process.is_running(), 'The finished call left its provider running.'

@@ -49,7 +49,7 @@ stop = threading.Event()
 _stalled_before = os.path.join(options["DataDirectory"], "fake-stalled-once")
 _stall_now = bootstrap == "stall-once" and not os.path.exists(_stalled_before)
 if bootstrap == "stall-once":
-    open(_stalled_before, "a").close()
+    open(_stalled_before, "a", encoding="utf-8").close()
 
 
 def progress() -> int:
@@ -137,7 +137,7 @@ def serve_control() -> None:
 
 threading.Thread(target=serve_socks, daemon=True).start()
 threading.Thread(target=serve_control, daemon=True).start()
-with open(options["ControlPortWriteToFile"], "w") as fh:
+with open(options["ControlPortWriteToFile"], "w", encoding="utf-8") as fh:
     fh.write(f"PORT=127.0.0.1:{control.getsockname()[1]}\n")
 
 owner = int(options.get("__OwningControllerProcess", "0") or 0)

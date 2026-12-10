@@ -47,7 +47,7 @@ def cloud():
     thread.start()
     resource_log = os.environ.get("VOOL_TEST_RESOURCE_LOG")
     if resource_log:
-        with open(resource_log, "a") as stream:
+        with open(resource_log, "a", encoding="utf-8") as stream:
             stream.write(json.dumps({"kind": "fake-provider", "pid": os.getpid(), "port": server.server_port, "state": "running"}) + "\n")
     try:
         yield f"http://127.0.0.1:{server.server_port}/chat/completions", bodies
@@ -56,7 +56,7 @@ def cloud():
         server.server_close()
         thread.join()
         if resource_log:
-            with open(resource_log, "a") as stream:
+            with open(resource_log, "a", encoding="utf-8") as stream:
                 stream.write(json.dumps({"kind": "fake-provider", "pid": os.getpid(), "port": server.server_port, "state": "stopped"}) + "\n")
         close_chat("wire-chat")
 

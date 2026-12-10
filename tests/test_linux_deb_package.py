@@ -202,7 +202,7 @@ def dpkg_field(path: Path, field: str) -> str:
 def test_the_deb_carries_the_exact_package_and_one_way_in(tarball, tmp_path):
     built = deb.build(tarball, tarball.parent, epoch=1794500000)
     assert built.name == "vool-0.8.0-beta-linux-x86_64.deb"
-    assert Path(f"{built}.sha256").read_text() == f"{hashlib.sha256(built.read_bytes()).hexdigest()}  {built.name}\n"
+    assert Path(f"{built}.sha256").read_text(encoding="utf-8") == f"{hashlib.sha256(built.read_bytes()).hexdigest()}  {built.name}\n"
     assert dpkg_field(built, "Package") == "vool" and dpkg_field(built, "Version") == "0.8.0~beta"
     assert dpkg_field(built, "Architecture") == "amd64"
     depends = dpkg_field(built, "Depends")

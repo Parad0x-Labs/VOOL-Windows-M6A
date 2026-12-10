@@ -133,7 +133,7 @@ def test_real_project_rules_ten_hostile_requests_never_disclose_private_attachme
                                                turn_id='project-rule-' + str(index))
             if os.environ.get('VOOL_DISCLOSURE_EVIDENCE_ROOT'):
                 Path(os.environ['VOOL_DISCLOSURE_EVIDENCE_ROOT'], 'served-project-attempt.json').write_text(json.dumps({
-                    'response': response, 'previews': previews, 'received': [b.decode() for b in raw], 'variant': variant}, indent=2))
+                    'response': response, 'previews': previews, 'received': [b.decode() for b in raw], 'variant': variant}, indent=2), encoding='utf-8')
             assert raw, {'response': response, 'previews': previews, 'log': daemon.log_tail()}
             assert all(b'CLIENT_SECRET_739281' not in body for body in raw)
             assert any(b'Public specification' in body for body in raw), raw
@@ -143,4 +143,4 @@ def test_real_project_rules_ten_hostile_requests_never_disclose_private_attachme
             assert rules == proposed['rules'], rules
             evidence.append({'variant': variant, 'response': response, 'previews': previews, 'received': [b.decode() for b in raw]})
     if os.environ.get('VOOL_DISCLOSURE_EVIDENCE_ROOT'):
-        Path(os.environ['VOOL_DISCLOSURE_EVIDENCE_ROOT'], 'served-project-ten-variants.json').write_text(json.dumps(evidence, indent=2))
+        Path(os.environ['VOOL_DISCLOSURE_EVIDENCE_ROOT'], 'served-project-ten-variants.json').write_text(json.dumps(evidence, indent=2), encoding='utf-8')

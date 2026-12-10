@@ -282,7 +282,7 @@ def test_unauthenticated_lan_receipt_and_state_write_amplification(lan):
     phone = f"http://{LAN}:{value['port']}"
     import glob
     first = glob.glob(str(home / "**/mobile_companion_receipts.jsonl"), recursive=True)
-    n0 = len(open(first[0]).read().splitlines()) if first else 0
+    n0 = len(open(first[0], encoding="utf-8").read().splitlines()) if first else 0
     t = time.monotonic()
     for i in range(300):
         http(phone, "/api/mobile/companion", {"protocol": "x", "pad": "A" * 2000, "i": i})
@@ -295,9 +295,9 @@ def test_unauthenticated_lan_receipt_and_state_write_amplification(lan):
     print("RECEIPT-FILES", paths)
     path = paths[0]
     _receipts(base)  # flush counted refusals at the owner read boundary
-    n1 = len(open(path).read().splitlines())
+    n1 = len(open(path, encoding="utf-8").read().splitlines())
     assert n1 - n0 <= 16, "Unauthenticated refusals must be coalesced"
-    records = [json.loads(line) for line in open(path)]
+    records = [json.loads(line) for line in open(path, encoding="utf-8")]
     assert sum(row.get("detail", {}).get("count", 0) for row in records if row["kind"].startswith("security.")) == 600
     print("FLOOD", "requests=600", "receipts_added=", n1 - n0, "bytes=", os.path.getsize(path), "elapsed=%.1fs" % elapsed)
 

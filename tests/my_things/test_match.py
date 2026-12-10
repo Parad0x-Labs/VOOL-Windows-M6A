@@ -68,7 +68,7 @@ def test_served_match_exact_ambiguous_no_match_and_actual_photo(daemon):
 
     evidence = os.environ.get("VOOL_THINGS_PHOTO_RESULT")
     if evidence:
-        Path(evidence).write_text(json.dumps(result, indent=2))
+        Path(evidence).write_text(json.dumps(result, indent=2), encoding="utf-8")
     two = call(base, "save", {"fields": {"name": "Another pair", "model": "WH-1000"}, "confirm": True})[1]["thing"]
     assert call(base, "match", {"file": file("label.txt", "WH-1000", "photo")})[1]["state"] == "choose"
     assert call(base, "match", {"file": file("none.txt", "ZX-74192", "photo")})[1]["state"] == "no_match"

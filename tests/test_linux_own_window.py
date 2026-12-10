@@ -141,7 +141,7 @@ def test_without_a_display_opening_vool_again_reaches_the_running_app_in_the_bro
 
 
 def _fake_python(path: Path, exit_code: int, calls: Path) -> None:
-    path.write_text(f"#!/bin/sh\necho \"$0 $1 $2 $3\" >> '{calls}'\nexit {exit_code}\n")
+    path.write_text(f"#!/bin/sh\necho \"$0 $1 $2 $3\" >> '{calls}'\nexit {exit_code}\n", encoding="utf-8")
     path.chmod(0o755)
 
 
@@ -484,7 +484,7 @@ def test_a_second_launch_brings_the_open_window_forward(monkeypatch, window_stat
         os.makedirs(os.path.join(base, "VOOL"))
         monkeypatch.setattr(vool_window, "_posix_lock_base", lambda: base)
         path = os.path.join(base, "VOOL", "window.sock")
-        open(path, "w").close()  # left by a host that did not exit cleanly
+        open(path, "w", encoding="utf-8").close()  # left by a host that did not exit cleanly
         presented, arrived = [], threading.Semaphore(0)
         monkeypatch.setattr(vool_window, "_present_open_window", lambda token="": (presented.append(token), arrived.release()))
         vool_window._serve_come_forward_requests()

@@ -198,7 +198,7 @@ def test_live_seatbelt_blocks_the_shared_folder_and_keeps_the_workspace(tmp_path
         workspace = tmp_path.resolve()
         (workspace / "own.txt").write_text("OWN")
         prof = _macos_confined_profile((workspace,))
-        with tempfile.NamedTemporaryFile("w", suffix=".sb", delete=False) as f:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".sb", delete=False) as f:
             f.write(prof)
             sbf = f.name
 

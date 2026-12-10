@@ -162,7 +162,7 @@ def test_an_installed_plugin_gets_a_badge_only_for_its_exact_files(device, door)
     assert shown() == ["editors_choice"]
     installed = plugin_lifecycle.record_for("acme-parcel").root
     os.chmod(installed + "/bin/tool", 0o755)
-    with open(installed + "/bin/tool", "a") as handle:
+    with open(installed + "/bin/tool", "a", encoding="utf-8") as handle:
         handle.write("# changed\n")
     plugin_catalog.invalidate_storage_listing()
     assert shown() == []

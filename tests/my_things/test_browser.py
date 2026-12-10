@@ -19,7 +19,7 @@ def record_browser_children(*, ended=False):
     path = os.environ.get("VOOL_THINGS_PROCESS_LOG")
     if not path:
         return
-    with Path(path).open("a") as log:
+    with Path(path).open("a", encoding="utf-8") as log:
         if not ended:
             for process in psutil.Process().children(recursive=True):
                 identity = (process.pid, process.create_time())

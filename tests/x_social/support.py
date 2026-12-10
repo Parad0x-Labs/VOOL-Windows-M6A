@@ -11,7 +11,7 @@ def resource(kind: str, value: int, state: str) -> None:
     if target:
         path = Path(target)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open('a') as out:
+        with path.open('a', encoding='utf-8') as out:
             out.write(json.dumps({'at': time.time(), 'pid': os.getpid(), 'kind': kind, 'value': value, 'state': state}) + '\n')
     status_target = os.environ.get('SOCIAL_STATUS_PATH')
     if status_target and os.name == 'posix':
@@ -20,7 +20,7 @@ def resource(kind: str, value: int, state: str) -> None:
         status = Path(status_target)
         with status.with_suffix('.lock').open('a') as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            data = json.loads(status.read_text())
+            data = json.loads(status.read_text(encoding='utf-8'))
             field = 'processes' if kind == 'process' else 'ports'
             data[field] = [row for row in data.get(field, [])
                            if not (row.get('fixture') and row.get('value') == value

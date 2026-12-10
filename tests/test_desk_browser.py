@@ -554,7 +554,7 @@ def test_the_engine_keeps_saved_sign_ins_out_of_plain_stores_and_opens_no_contro
     # What the product passes, before the test-only dummy credential store is added.
     product = desk_module.launch_flags(private=False)
     assert not set(product) & set(desk_module.NEVER_PASSED)
-    assert desk_module.extra_engine_flags and "extra_engine_flags: tuple[str, ...] = ()" in Path(desk_module.__file__).read_text()
+    assert desk_module.extra_engine_flags and "extra_engine_flags: tuple[str, ...] = ()" in Path(desk_module.__file__).read_text(encoding="utf-8")
     argv = _engine_argv(desk_module.profile_dir())
     if not Path("/proc/self/cmdline").exists():
         pytest.skip("no process table to read on this platform")

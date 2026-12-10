@@ -41,7 +41,7 @@ def test_the_loop_stamps_email_executions_and_only_them() -> None:
     """The stamping rule, pinned at the source: email.* steps stamp, others don't."""
     from pathlib import Path
 
-    source = Path("core/agent_runtime/research_tool_loop_facade.py").read_text()
+    source = Path("core/agent_runtime/research_tool_loop_facade.py").read_text(encoding="utf-8")
     assert 'tool_name") or "").startswith("email.")' in source, (
         "the stamp keys on email.* tool executions"
     )
@@ -55,7 +55,7 @@ def test_the_plan_mint_honors_the_ceiling() -> None:
     """The mint's local_only carries the privacy ceiling alongside Local Only mode."""
     from pathlib import Path
 
-    source = Path("core/memory_first_router.py").read_text()
+    source = Path("core/memory_first_router.py").read_text(encoding="utf-8")
     assert "privacy_ceiling_local = turn_has_private_content(source_context)" in source
     assert "local_only=turn_is_local_only(source_context) or privacy_ceiling_local" in source
 
@@ -64,5 +64,5 @@ def test_the_ceiling_law_is_stated_where_it_bites() -> None:
     """The mint site carries the measured incident: inbox rows crossed to a cloud model."""
     from pathlib import Path
 
-    source = Path("core/memory_first_router.py").read_text()
+    source = Path("core/memory_first_router.py").read_text(encoding="utf-8")
     assert "SYNTHESIS crossed to a cloud model carrying the inbox rows" in source

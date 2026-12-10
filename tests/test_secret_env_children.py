@@ -207,12 +207,12 @@ def _ps_env(pid: int) -> str:
 def _wait_for(path: Path, proc, limit=60.0) -> str:
     end = time.time() + limit
     while time.time() < end:
-        if path.exists() and path.read_text().strip():
-            return path.read_text()
+        if path.exists() and path.read_text(encoding="utf-8").strip():
+            return path.read_text(encoding="utf-8")
         if proc.poll() is not None:
             break
         time.sleep(0.1)
-    return path.read_text() if path.exists() else ""
+    return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="reads KERN_PROCARGS2 / ps -E of a started child on macOS")

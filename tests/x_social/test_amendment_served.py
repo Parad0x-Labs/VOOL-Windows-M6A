@@ -26,7 +26,7 @@ def served(vault_home, monkeypatch, request, tmp_path):
         source.parent.mkdir()
         if selection == 'editorial':
             supplied = os.environ.get('SOCIAL_EDITORIAL_SKILL_FILE')
-            source.write_text(Path(supplied).read_text() if supplied else
+            source.write_text(Path(supplied).read_text(encoding='utf-8') if supplied else
                 '---\nname: social-manager\ndescription: social-manager caption workflow\n'
                 'allowed-tools: [operator.save_note, operator.find_notes, operator.show_note, x.trending]\n'
                 '---\nDraft from supplied facts and recover saved notes when requested.\n')

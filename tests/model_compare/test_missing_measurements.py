@@ -57,7 +57,7 @@ print(json.dumps(list(row) if row else None))
         evidence = os.environ.get('VOOL_DISCLOSURE_EVIDENCE_ROOT')
         if evidence:
             tag = os.environ.get('VOOL_DISCLOSURE_RUN_TAG', 'run')
-            Path(evidence, 'missing-counter-'+fault_table+'-'+tag+'.json').write_text(json.dumps({'job': job, 'actual_usage': actual_usage}, indent=2))
+            Path(evidence, 'missing-counter-'+fault_table+'-'+tag+'.json').write_text(json.dumps({'job': job, 'actual_usage': actual_usage}, indent=2), encoding='utf-8')
         assert answer['measured'] is not None, 'Known ledger usage vanished with the failed timing row.'
         assert answer['measured']['prompt_tokens'] == (40 if actual_usage else None)
         assert answer['measured']['output_tokens'] == (8 if actual_usage else None)

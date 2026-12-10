@@ -19,7 +19,7 @@ from tests import _reader_served_rig as rig
 def _resource(kind, pid, port, state):
     filename = os.environ.get("VOOL_TEST_RESOURCE_LOG")
     if filename:
-        with open(filename, "a") as stream:
+        with open(filename, "a", encoding="utf-8") as stream:
             stream.write(json.dumps({"kind": kind, "pid": pid, "port": port, "state": state}) + "\n")
 
 
@@ -210,7 +210,7 @@ def test_real_daemon_attachment_asks_and_sends_the_shown_bytes(tmp_path, choice)
             if evidence:
                 Path(evidence, "served-choice-" + choice + ".json").write_text(json.dumps({
                     "response": response, "previews": observed, "calls": provider.calls,
-                    "attachment": attachment, "received": [b.decode() for b in raw]}, indent=2))
+                    "attachment": attachment, "received": [b.decode() for b in raw]}, indent=2), encoding="utf-8")
             assert observed, {"response": response, "calls": provider.calls, "log": daemon.log_tail()}
             assert any("workshop" in p["body"] for p in observed)
             if choice == "cancel":
@@ -227,7 +227,7 @@ def test_real_daemon_attachment_asks_and_sends_the_shown_bytes(tmp_path, choice)
             evidence = os.environ.get("VOOL_DISCLOSURE_EVIDENCE_ROOT")
             if evidence:
                 Path(evidence, "served-M1.json").write_text(json.dumps({
-                    "response": response, "previews": observed, "received": [b.decode() for b in raw]}, indent=2))
+                    "response": response, "previews": observed, "received": [b.decode() for b in raw]}, indent=2), encoding="utf-8")
         finally:
             daemon.stop()
             _resource("daemon", daemon.process.pid, daemon.port, "stopped")

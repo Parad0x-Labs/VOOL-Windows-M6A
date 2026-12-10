@@ -25,7 +25,7 @@ def record(path, **event):
         target = Path(status_path)
         with target.with_suffix('.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
-            state = json.loads(target.read_text())
+            state = json.loads(target.read_text(encoding='utf-8'))
             processes = state.setdefault('processes',[])
             existing = next((item for item in processes if item['pid'] == event['pid']),None)
             if existing is None:
@@ -282,7 +282,7 @@ def test_real_servers_chromium_full_flow_and_red_controls(served):
             assert not list((homes[0]/'lend').glob('worker-*'))
             served_failures(a, b, bases, homes, relay, evidence, events, processes)
             for locale in ('ar','de','en','es','fr','he','hi','ja','ko','lt','pl','pt','ru','tr','uk','vi','zh-Hans'):
-                messages=json.loads(Path('core/i18n/catalogs',locale+'.json').read_text())['messages']
+                messages=json.loads(Path('core/i18n/catalogs',locale+'.json').read_text(encoding='utf-8'))['messages']
                 # The normal language picker persists its cookie and reloads.
                 # Reusing the same fragment URL can be same-document navigation.
                 b.locator('#uiLocaleSelect').select_option(locale)
@@ -406,7 +406,7 @@ def served_failures(a, b, bases, homes, relay, evidence, events, processes):
         b.get_by_role('button', name='Borrow a job', exact=True).click()
         b.locator('.vl-borrow').select_option(key)
         if capability == 'recording':
-            messages=json.loads(Path('core/i18n/catalogs/en.json').read_text())['messages']
+            messages=json.loads(Path('core/i18n/catalogs/en.json').read_text(encoding='utf-8'))['messages']
             for term in ('lend.trim_start','lend.trim_length'):
                 expect(b.locator('.vl-borrowed dt').filter(has_text=messages[term])).to_have_count(1)
             b.screenshot(path=str(evidence/'ux-recording-terms.png'),full_page=True)

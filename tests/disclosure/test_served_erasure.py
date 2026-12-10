@@ -45,4 +45,4 @@ def test_existing_preview_closes_after_canonical_chat_erasure(tmp_path, operatio
         if os.environ.get('VOOL_DISCLOSURE_EVIDENCE_ROOT'):
             tag = os.environ.get('VOOL_DISCLOSURE_RUN_TAG', 'run')
             Path(os.environ['VOOL_DISCLOSURE_EVIDENCE_ROOT'], f'served-erasure-{operation}-{tag}.json').write_text(
-                json.dumps({'before': before, 'erased': erased, 'after': after, 'settings': settings}, indent=2))
+                json.dumps({'before': before, 'erased': erased, 'after': after, 'settings': settings}, indent=2), encoding='utf-8')

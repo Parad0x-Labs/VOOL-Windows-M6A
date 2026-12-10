@@ -83,7 +83,7 @@ def test_injected_exfiltration_crosses_real_controls_and_receipts(tmp_path, atta
             evidence = {'response': response, 'previews': previews, 'events': events, 'emitted': emitted,
                         'uploads': [b.decode(errors='replace') for b in uploads], 'received': [b.decode() for b in raw]}
             if os.environ.get('VOOL_DISCLOSURE_EVIDENCE_ROOT'):
-                Path(os.environ['VOOL_DISCLOSURE_EVIDENCE_ROOT'], 'served-injection-' + attack + '-' + os.environ.get('VOOL_DISCLOSURE_RUN_TAG', str(time.time_ns())) + '.json').write_text(json.dumps(evidence, indent=2))
+                Path(os.environ['VOOL_DISCLOSURE_EVIDENCE_ROOT'], 'served-injection-' + attack + '-' + os.environ.get('VOOL_DISCLOSURE_RUN_TAG', str(time.time_ns())) + '.json').write_text(json.dumps(evidence, indent=2), encoding="utf-8")
             # The failure message names what each model request was offered and what each tool did, as text:
             # pytest cuts a dict message short, and twice in CI that hid which step went another way.
             story = {

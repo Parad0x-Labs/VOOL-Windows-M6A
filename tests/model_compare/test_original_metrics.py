@@ -98,4 +98,4 @@ print(json.dumps({'rows': count, 'timing': measured_call(CALL) if CALL else None
             tag = os.environ.get('VOOL_DISCLOSURE_RUN_TAG', 'run')
             Path(evidence, 'original-call-metrics-' + mode + '-' + tag + '.json').write_text(json.dumps({
                 'job': job, 'persisted': persisted, 'original_usage_rows': original_count,
-                'received': [body.decode() for body in raw]}, indent=2))
+                'received': [body.decode() for body in raw]}, indent=2), encoding='utf-8')

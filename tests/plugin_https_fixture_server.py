@@ -40,12 +40,12 @@ def main():
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
             if config.get("tool_dispatch"):
                 assert expected not in json.dumps(body)
-                with Path(config["requests_log"]).open("a") as handle:
+                with Path(config["requests_log"]).open("a", encoding="utf-8") as handle:
                     handle.write(json.dumps(body) + "\n")
             record = {"path": ("/proxy/{credential}/" + path.split("/", 3)[-1]) if path.startswith("/proxy/") else path, "authorized": authorized,
                       "path_auth": path_auth, "authorization_header": bool(self.headers.get("Authorization")),
                       "method": self.command, "stream": body.get("stream", False)}
-            with Path(config["log"]).open("a") as handle:
+            with Path(config["log"]).open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record) + "\n")
             if route == "/v1/marketplace/models":
                 return self.send(200, {"models": [{"id": "fixture-model", "pricing": {"prompt": "0", "completion": "0"}}]})
@@ -123,7 +123,7 @@ def main():
                 record["tool_offers"] = [item.get("function", {}).get("name") for item in body.get("tools", [])]
                 record["used_tool_result"] = bool(config.get("tool_dispatch") and observations)
                 if config.get("tool_dispatch"):
-                    with Path(config["log"]).open("a") as handle:
+                    with Path(config["log"]).open("a", encoding="utf-8") as handle:
                         handle.write(json.dumps({"event": "inference", "tool_offers": record["tool_offers"],
                                                  "used_tool_result": record["used_tool_result"]}) + "\n")
                 if not body.get("stream"):

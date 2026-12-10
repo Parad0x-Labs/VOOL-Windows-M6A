@@ -114,7 +114,7 @@ def test_served_compare_preserves_input_previews_every_destination_and_reads_rea
         if evidence:
             Path(evidence, 'served-compare-'+mode+'-'+os.environ.get('VOOL_DISCLOSURE_RUN_TAG', 'run')+'.json').write_text(
                 json.dumps({'job': job, 'previews': previews, 'first': [b.decode() for b in first.raw],
-                            'second': [b.decode() for b in second.raw]}, indent=2))
+                            'second': [b.decode() for b in second.raw]}, indent=2), encoding='utf-8')
         assert job['state'] == 'done' and len(job['results']) == 2, job
         if mode == 'cap':
             assert first.raw == second.raw == previews == []

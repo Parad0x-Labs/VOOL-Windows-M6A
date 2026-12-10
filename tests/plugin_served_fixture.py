@@ -44,7 +44,7 @@ def main():
         assert host in {"api.example.org", "api.usepod.ai", "api.eyebrow.cc"}
         if call:
             call.check()
-        with Path(config["routes"]).open("a") as handle:
+        with Path(config["routes"]).open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({"host": host, "port": config["service_port"]}) + "\n")
         return socket.create_connection(("127.0.0.1", config["service_port"]), timeout=timeout)
 

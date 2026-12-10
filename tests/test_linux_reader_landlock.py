@@ -298,7 +298,7 @@ def _members(group: int) -> list[int]:
     for entry in os.listdir("/proc"):
         if entry.isdigit():
             with contextlib.suppress(OSError):
-                fields = Path(f"/proc/{entry}/stat").read_text().rsplit(")", 1)[1].split()
+                fields = Path(f"/proc/{entry}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
                 if int(fields[2]) == group and fields[0] != "Z":
                     members.append(int(entry))
     return members
@@ -469,7 +469,7 @@ def test_without_landlock_or_bubblewrap_nothing_runs(tmp_path, monkeypatch):
 def test_the_syscall_numbers_are_the_kernel_s_own(machine, header):
     if not os.path.exists(header):
         pytest.skip(f"{header} is not installed here")
-    text = Path(header).read_text()
+    text = Path(header).read_text(encoding="utf-8")
     known = {name: int(number) for name, number in re.findall(r"#define __NR_(\w+)\s+(\d+)", text)}
     known.update({name: int(number) for name, number in re.findall(r"#define __NR3264_(\w+)\s+(\d+)", text)
                   if name not in known})
