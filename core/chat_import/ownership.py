@@ -38,7 +38,7 @@ def keyed_hasher() -> Callable[[Any], str]:
             if not path.exists():
                 temporary = path.with_name(path.name + "." + secrets.token_hex(8))
                 try:
-                    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
                     with os.fdopen(descriptor, "wb") as handle:
                         handle.write(secrets.token_bytes(32))
                         handle.flush()
@@ -50,7 +50,7 @@ def keyed_hasher() -> Callable[[Any], str]:
             if len(key) != 32:
                 raise RuntimeError("import identity authority unreadable")
             if not marker.exists():
-                descriptor = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                descriptor = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
                 with os.fdopen(descriptor, "wb") as handle:
                     handle.write((hashlib.sha256(key).hexdigest() + "\n").encode("ascii"))
                     handle.flush()

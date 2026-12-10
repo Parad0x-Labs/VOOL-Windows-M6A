@@ -109,7 +109,7 @@ def keygen(out: Path) -> str:
     require(len(passphrase) >= 12, "the passphrase needs at least 12 characters")
     require(passphrase == getpass.getpass("Type it again: "), "the passphrases differ")
     key = Ed25519PrivateKey.generate()
-    descriptor = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    descriptor = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     with os.fdopen(descriptor, "wb") as handle:
         handle.write(key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, BestAvailableEncryption(passphrase.encode())))
     return (f"Made {out.name}. Keep it and its passphrase on your own computer only.\n"

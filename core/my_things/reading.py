@@ -84,7 +84,7 @@ def _read_image(data: bytes, name: str):
                     scale = OCR_MAX_EDGE / longest
                     frame = frame.resize((max(1, int(frame.width * scale)), max(1, int(frame.height * scale))), Image.Resampling.LANCZOS)
                 path = scratch / "input.png"
-                with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
+                with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as handle:
                     frame.save(handle, format="PNG")
             text, facts = ocr_text_with_confidence(path, scratch=scratch)
             return ReaderResult(fmt="image", extractor=f"{facts['engine']} {TOOL_VERSION}",

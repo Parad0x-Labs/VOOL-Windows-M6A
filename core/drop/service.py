@@ -344,7 +344,7 @@ def _vault_key(path: Path) -> bytes:
     if _WINDOWS:
         return _windows_vault_key(path)
     if not path.exists():
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(fd, "wb") as out:
             out.write(secrets.token_bytes(32))
             out.flush()

@@ -124,7 +124,7 @@ def _write(path: Path, data: bytes) -> None:
         windows_keeper.write(path, data)  # sealed owner-only before the bytes go in; mode bits mean nothing there
         return
     temporary = path.with_name(path.name + ".new")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
     with os.fdopen(descriptor, "wb") as handle:
         handle.write(data)
         handle.flush()

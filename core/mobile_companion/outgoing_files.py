@@ -56,7 +56,7 @@ def _device_dir(device_id: str) -> Path:
 
 def _write_private(path: Path, data: bytes) -> None:
     temp = path.with_name(path.name + "." + secrets.token_hex(4) + ".tmp")
-    descriptor = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    descriptor = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
     try:
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(data)

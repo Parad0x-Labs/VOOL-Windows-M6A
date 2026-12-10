@@ -72,7 +72,7 @@ def _install_secret() -> bytes:
         path.parent.mkdir(parents=True, exist_ok=True)
         data = secrets.token_bytes(32)
         tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
-        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
         try:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(data)

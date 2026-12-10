@@ -99,7 +99,7 @@ def home_key(runtime_home=None, *, create: bool = False) -> tuple[str, bytes] | 
                 return None
             path.parent.mkdir(parents=True, exist_ok=True)
             try:
-                fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
             except FileExistsError:
                 key = path.read_bytes()
             else:
