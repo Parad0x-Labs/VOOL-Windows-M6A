@@ -169,7 +169,7 @@ def read_regular_file(path: os.PathLike[str] | str, limit: int) -> bytes:
     Raises ``OSError`` for anything that is not a plain readable file and ``ValueError`` when
     the file is larger than ``limit``.
     """
-    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
     try:
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode):

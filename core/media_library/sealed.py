@@ -83,7 +83,7 @@ class _SegmentWriter:
 
     def _open(self) -> None:
         path = self.first if self.index == 0 else self.first.with_name(f"{self.first.name}.{self.index}")
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         self.handle = os.fdopen(os.open(path, flags, self.mode), "wb")
         self.paths.append(path)
         self.written = 0
@@ -303,7 +303,7 @@ def open_small(blob: bytes, *, wrap_key: bytes, ident: str) -> bytes:
 def write_file(path: Path, data: bytes, *, mode: int = 0o600) -> None:
     """Writes a small file atomically and durably (temporary file, flush, rename, folder flush)."""
     temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(temp, flags, mode)
     try:
         with os.fdopen(fd, "wb") as handle:

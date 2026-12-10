@@ -103,7 +103,7 @@ def send(device_id: str, source: Path, *, session_id: str = "") -> dict[str, Any
     if not device_id:
         raise SendRefused("no_phone", "No paired phone to send it to.")
     try:
-        descriptor = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        descriptor = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
     except OSError:
         raise SendRefused("unreadable", f"I couldn't open {source.name}.") from None
     try:
