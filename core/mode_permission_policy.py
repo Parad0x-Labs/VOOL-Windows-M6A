@@ -25,7 +25,7 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from core import windows_path_policy
@@ -3508,7 +3508,13 @@ def _affected_resources_resolved(
     # "Affected: <root>/myproject" for a command that ran in <root> (intl file/web thread, 2026-11-22).
     cwd_value = arguments.get("cwd")
     cwd_shown = ""
-    if root and isinstance(cwd_value, str) and cwd_value.strip() and not cwd_value.strip().startswith(("/", "~")):
+    # Windows: a cwd with a drive ("D:\proj", "D:proj") or a share is already a place, not a name under the
+    # root. Joined below it was shown twice over: "<root>\a\...\proj" for a run in "D:\a\...\proj".
+    cwd_placed = isinstance(cwd_value, str) and windows_path_policy.active() and bool(
+        PureWindowsPath(cwd_value.strip()).drive or cwd_value.strip().startswith(("\\", "/"))
+    )
+    if root and isinstance(cwd_value, str) and cwd_value.strip() and not cwd_value.strip().startswith(("/", "~")) \
+            and not cwd_placed:
         try:
             from core.runtime_execution_tools import sandbox_working_directory
 
