@@ -212,7 +212,8 @@ def test_the_run_in_the_named_marked_folder_answers_with_its_output(
 
     card, reply = talk.ask_allow_resume(f"run {form} in {quote}{folder}{quote}")
 
-    assert card["intent"] == intent and card["affected_resources"] == [str(folder)], card
+    # Mac 0.8 shows a path under the POSIX home as "~/..." on the card (mpp._home_relative); a C:\ path is unchanged.
+    assert card["intent"] == intent and card["affected_resources"] == [mpp._home_relative(str(folder))], card
     assert len(jobs) == 1, (jobs, reply)
     assert os.path.samefile(jobs[0]["cwd"], folder), jobs
     assert jobs[0]["returncode"] == 0, (jobs, reply)
