@@ -288,6 +288,22 @@ try {
     # API routes its runtime log to data\logs\vool_api.log: neither lives in logs\.
     if (Test-Path "$DataRoot\open.log") { Copy-Item -Force "$DataRoot\open.log" (Join-Path $ReportDir "window-open.log") -ErrorAction SilentlyContinue }
     if (Test-Path "$DataRoot\data\logs") { Copy-Item -Recurse -Force "$DataRoot\data\logs" (Join-Path $ReportDir "vool-runtime-logs") -ErrorAction SilentlyContinue }
+    # A failed run also prints the end of every VOOL log to the job output, so the cause can be read
+    # from the job log alone (the uploaded artifact is not reachable from every place that reads CI).
+    if ($status -eq "failed") {
+        foreach ($logDir in @("$DataRoot\logs", "$DataRoot\data\logs", "$DataRoot\run")) {
+            if (-not (Test-Path $logDir)) { continue }
+            Get-ChildItem -LiteralPath $logDir -File -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.Extension -in @(".log", ".json", ".txt") } | ForEach-Object {
+                    Write-Host "----- tail $($_.FullName) ($($_.Length) bytes) -----"
+                    Get-Content -LiteralPath $_.FullName -Tail 80 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+                }
+        }
+        if (Test-Path "$DataRoot\open.log") {
+            Write-Host "----- tail $DataRoot\open.log -----"
+            Get-Content -LiteralPath "$DataRoot\open.log" -Tail 80 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+        }
+    }
     # A slices.json that does not parse must not cost the report itself: it is kept as its own file.
     $slicesReport = $null
     $confinePinReport = $null
