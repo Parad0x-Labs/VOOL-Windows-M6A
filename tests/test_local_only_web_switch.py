@@ -265,8 +265,21 @@ def test_on_a_searxng_on_this_machine_is_refused_too(prefs_file: Path, offline: 
     assert str(refused.value) == rfp.LOCAL_ONLY_WEB_BLOCKED_DENIAL
 
 
-def test_on_the_http_door_says_web_search_is_off_too(prefs_file: Path, offline: list) -> None:
+def _windows_machine_local_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mac 0.8.0 made the machine-wide setting Offline everywhere; only Windows keeps browser web search under it
+    (and so its own door words), so the door's switch wording is a Windows row."""
+    monkeypatch.setattr(windows_write_gate, "_IS_WINDOWS", True)
+    monkeypatch.setattr(policy_engine, "local_only_mode", lambda: True)
+
+
+def test_on_the_http_door_says_web_search_is_off_too(prefs_file: Path, offline: list, monkeypatch: pytest.MonkeyPatch) -> None:
     _set(prefs_file, True)
+    context = dict(_LOCAL_ONLY)
+    with rfp.remote_fetch_policy_scope(context), pytest.raises(rfp.RemoteFetchRefusedError) as refused:
+        rfp.open_remote(urllib.request.Request("https://example.com/page"), timeout=5)
+    # off Windows the machine setting is Mac's Offline, and the door says Mac's sentence
+    assert str(refused.value) == rfp.LOCAL_ONLY_EGRESS_DENIAL
+    _windows_machine_local_only(monkeypatch)
     context = dict(_LOCAL_ONLY)
     with rfp.remote_fetch_policy_scope(context), pytest.raises(rfp.RemoteFetchRefusedError) as refused:
         rfp.open_remote(urllib.request.Request("https://example.com/page"), timeout=5)
@@ -413,8 +426,10 @@ def test_unknown_switch_refuses_the_web_in_local_only_and_says_why(
             "local_only_web_blocked",
             rfp.LOCAL_ONLY_WEB_UNKNOWN_DENIAL,
         ]
-        with pytest.raises(rfp.RemoteFetchRefusedError) as refused:
-            rfp.open_remote(urllib.request.Request("https://example.com/page"), timeout=5)
+    # the HTTP door's own words for it are Windows': off Windows the machine setting is Mac's Offline
+    _windows_machine_local_only(monkeypatch)
+    with rfp.remote_fetch_policy_scope(dict(_LOCAL_ONLY)), pytest.raises(rfp.RemoteFetchRefusedError) as refused:
+        rfp.open_remote(urllib.request.Request("https://example.com/page"), timeout=5)
     assert str(refused.value) == rfp.LOCAL_ONLY_EGRESS_DENIAL_WEB_UNKNOWN
     assert rendered == []
 

@@ -242,8 +242,9 @@ def _pdf_lane(tmp_path: Path) -> tuple[dict, dict]:
         expected[form.id] = (True, True)
     # Control: a local `~` path is still looked up, and a missing file keeps its own words.
     observed["control"] = reply("read the pdf ~/Documents/missing.pdf")
+    # Mac 0.8.0's PDF lane names the path without backticks.
     expected["control"] = (
-        "There is no file at `~/Documents/missing.pdf`. Check the name and the folder — I looked for "
+        "There is no file at ~/Documents/missing.pdf. Check the name and the folder — I looked for "
         "exactly that path and nothing is there."
     )
     return observed, expected
@@ -485,8 +486,13 @@ def test_build_skill_and_memory_messages_that_only_mention_a_path_are_not_refuse
     assert all(status == 200 and reply.strip() for status, reply in replies.values()), replies
     for text in (*builds, skill, *memories):
         assert _not_refused(replies[text][1]), (text, replies[text])
-    # Each was answered by its own lane, as on base.
-    assert all("I couldn't build that in the workspace" in replies[text][1] for text in builds), replies
+    # Each was answered by its own lane, as on base. Mac 0.8.0's builder goes further than base's did: it stops with
+    # its own "Build stopped: ..." (the test backend generates nothing) or asks Manual mode's approval for the build's
+    # own workspace folder, where base said it couldn't build in the workspace.
+    builder_words = (
+        "I couldn't build that in the workspace", "Build stopped: ", "Manual mode requires approval for this exact action.",
+    )
+    assert all(any(words in replies[text][1] for words in builder_words) for text in builds), replies
     assert "I drafted the skill `backup`" in replies[skill][1], replies[skill]
     assert all("I’ll remember that" in replies[text][1] for text in memories), replies
     for text, typed in builds_to_a_share.items():

@@ -112,7 +112,10 @@ def test_a_write_into_a_marked_folder_under_the_home_is_answered_from_its_read_b
     landed = machine["marked"] / "hello.txt"
     assert landed.read_bytes() == b"hi"
     assert "cannot verify" not in reply, reply
-    assert "read it back" in reply and str(landed) in reply, reply
+    # Since Mac 0.8.0 a reply names a place under the home as "~/..." (a C:\ path is shown as it is).
+    from core.mode_permission_policy import _home_relative
+
+    assert "read it back" in reply and (str(landed) in reply or _home_relative(str(landed)) in reply), reply
 
 
 def _write_receipt(recorded_path: str) -> dict[str, Any]:
@@ -144,13 +147,17 @@ def test_the_guard_matches_a_home_relative_record_to_the_full_path_the_reply_nam
 def test_the_guard_still_refuses_a_claim_about_another_file_under_the_home(machine) -> None:
     other = machine["marked"] / "other.txt"
     reply = f"Created `{other}` and read it back: it holds exactly the text you asked for (1 line)."
-    assert "cannot verify" in _guard(reply, [_write_receipt("~/VOOL Test/Allowed Ä folder/hello.txt")])
+    guarded = _guard(reply, [_write_receipt("~/VOOL Test/Allowed Ä folder/hello.txt")])
+    # Refused in Mac 0.8.0's words ("I didn't make that file ..."): the claim is not shown.
+    assert guarded.startswith("I didn't make that file") and "read it back" not in guarded, guarded
 
 
 def test_the_guard_still_refuses_a_write_claim_with_no_write_recorded(machine) -> None:
     landed = machine["marked"] / "hello.txt"
     reply = f"Created `{landed}` and read it back: it holds exactly the text you asked for (1 line)."
-    assert "cannot verify" in _guard(reply, [])
+    guarded = _guard(reply, [])
+    # Refused in Mac 0.8.0's words, as above.
+    assert guarded.startswith("I didn't make that file") and "read it back" not in guarded, guarded
 
 
 # --- R1-3: an unquoted spaced Windows path survives the input normalizer --------------------------

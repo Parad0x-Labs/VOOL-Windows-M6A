@@ -36,10 +36,11 @@ _active: dict[str, Any] | None = None   # {"progress", "cancel", "wake", "thread
 _last: dict[str, Any] | None = None
 
 
-# The RAM a CPU-only PC needs to run a bundle's certified local author, as the install guide states it
-# (docs/getting-started/install.md: "qwen3:8b ... needs at least 10 GB of RAM on a PC without a
-# graphics card"). A model not listed here has no documented floor and is never added to the offer.
-_BUNDLE_AUTHOR_MIN_RAM_GB: dict[str, float] = {"qwen3:8b": 10.0}
+# The RAM a CPU-only PC needs to run a bundle's local author. qwen3:8b (bundles up to 0.7.5): the
+# install guide's "at least 10 GB of RAM on a PC without a graphics card". qwen3.5:4b (the 0.8 bundle,
+# Mac's base tier): core.hardware_tier TIERS base row, the least memory any ladder gives it as the daily
+# model. A model not listed here has no documented floor and is never added to the offer.
+_BUNDLE_AUTHOR_MIN_RAM_GB: dict[str, float] = {"qwen3:8b": 10.0, "qwen3.5:4b": 11.0}
 
 
 def _bundle_author(ram_gb: float) -> str:

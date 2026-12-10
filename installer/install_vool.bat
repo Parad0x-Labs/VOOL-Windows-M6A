@@ -328,7 +328,7 @@ set "MODEL_TAG="
 "%VENV_DIR%\Scripts\python.exe" -c "from core.install_recommendations import build_install_recommendation_truth; print(build_install_recommendation_truth().primary_local_model)" 2>nul > "%TEMP%\vool_model_tag.txt"
 set /p MODEL_TAG=<"%TEMP%\vool_model_tag.txt"
 del /f /q "%TEMP%\vool_model_tag.txt" >nul 2>&1
-if "%MODEL_TAG%"=="" set "MODEL_TAG=qwen3:8b"
+if "%MODEL_TAG%"=="" set "MODEL_TAG=qwen3.5:4b"
 set "RECOMMENDED_BUNDLE_MODELS="
 "%VENV_DIR%\Scripts\python.exe" -c "from core.install_recommendations import build_install_recommendation_truth; print(','.join(build_install_recommendation_truth().recommended_bundle_models))" 2>nul > "%TEMP%\vool_bundle_models.txt"
 if exist "%TEMP%\vool_bundle_models.txt" (
@@ -603,7 +603,7 @@ echo.
 echo Visible agent name: !AGENT_NAME!
 echo Selected model: %MODEL_TAG%
 echo To chat now:   !PROJECT_ROOT!\Open_Chat.bat
-echo Web0 browser:  !PROJECT_ROOT!\Open_Web0.bat
+echo Special web addresses:  !PROJECT_ROOT!\Open_Web0.bat
 echo To start headless:  !PROJECT_ROOT!\Start_VOOL.bat
 if defined DESKTOP_SHORTCUT echo Desktop:      %DESKTOP_SHORTCUT%
 echo.

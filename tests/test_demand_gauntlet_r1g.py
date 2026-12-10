@@ -51,16 +51,6 @@ from core.agent_runtime.demand_ownership import (
 from core.lane_registry import LANE_CATALOG
 from tests.test_turn_attempt_chain import _SOURCE_CONTEXT, _Harness, _incident_mocks
 
-
-@pytest.fixture
-def _web_lookups_on(monkeypatch):
-    """These rows exercise the live lookups themselves, so Settings > Web lookups is on for them. Since 0.7.2 the
-    lookups refuse while it is off (tests/test_web_lookups_off_makes_no_live_fetch.py holds those rows)."""
-    from core import policy_engine
-
-    monkeypatch.setattr(policy_engine, "allow_web_fallback", lambda: True)
-
-
 # ======================================================================
 # 1. THE CORPUS — deterministic cases with expected demand atoms.
 #
@@ -663,7 +653,7 @@ _LIVE_MIX_CASES = (
 )
 
 
-@pytest.mark.usefixtures("_web_lookups_on")
+@pytest.mark.usefixtures("enable_web")
 def test_i6_live_mixed_both_orders_discharge_every_demand(harness):
     for case_id, text in _LIVE_MIX_CASES:
         groups = _CASE_INDEX[case_id]["atoms"]
@@ -709,6 +699,7 @@ def test_i6_the_model_lane_owns_whole_plans_for_general_pairs(harness):
     )
 
 
+@pytest.mark.usefixtures("enable_web")
 def test_i6_a_pure_two_city_live_turn_serves_both_cities(harness):
     with _incident_mocks():
         result, _context = harness.turn(_PURE_WEATHER_PAIR, session_id=harness.session_id)
@@ -750,7 +741,7 @@ def _planned_outcomes_spy():
     return seen, mock.patch.object(planner, "run_plan", _spy)
 
 
-@pytest.mark.usefixtures("_web_lookups_on")
+@pytest.mark.usefixtures("enable_web")
 def test_i5_composite_execution_creates_one_outcome_per_demand(harness):
     """I5 on a real three-unit mixed turn: three minted demands, three owned
     outcomes, and every demand discharged in the synthesis."""
@@ -801,6 +792,7 @@ def test_i5_run_plan_returns_one_outcome_per_task_even_when_a_child_is_skipped()
     )
 
 
+@pytest.mark.usefixtures("enable_web")
 def test_i7_a_failing_sibling_never_erases_a_satisfied_demand(harness):
     """I7: partial failure is named, success survives (R1e incident pin, held in
     the gauntlet so every invariant has at least one live-turn proof)."""
@@ -874,7 +866,7 @@ def test_S3_omitting_a_declaration_turns_the_inventory_red():
         assert missing, "an omitted declaration went undetected by the inventory"
 
 
-@pytest.mark.usefixtures("_web_lookups_on")
+@pytest.mark.usefixtures("enable_web")
 def test_S4_a_skipped_planned_child_is_named_never_absent(harness):
     """S4: sabotage execution to skip one planned child entirely. The turn must
     still discharge EVERY demand — the missing unit surfaces as an explicit

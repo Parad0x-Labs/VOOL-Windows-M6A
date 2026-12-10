@@ -3,31 +3,31 @@
 This is the canonical install and quickstart doc.
 
 The quickest route is the app download from the
-[v0.7.5-beta release](https://github.com/Parad0x-Labs/vool/releases/tag/v0.7.5-beta):
-`VOOL-0.7.5-beta-macos-arm64.dmg` for Apple Silicon Macs, `VOOL-0.7.5-beta-macos-x86_64.dmg` for
+[v0.7.7-beta release](https://github.com/Parad0x-Labs/vool/releases/tag/v0.7.7-beta):
+`VOOL-0.7.7-beta-macos-arm64.dmg` for Apple Silicon Macs, `VOOL-0.7.7-beta-macos-x86_64.dmg` for
 Intel Macs (both macOS 14 or newer), and the Linux x86_64 tarball described
 [below](#linux-x86_64-tarball). The macOS first-open steps are in
 [Install](getting-started/install.md#first-open-on-a-mac). The rest of this page covers
 source installs and the Linux tarball in detail.
 
-macOS / Linux source installs are pinned to `v0.7.5-beta`. Development on `main` is an explicit opt-in with `--ref main` and a matching script URL.
+macOS / Linux source installs are pinned to `v0.7.7-beta`. Development on `main` is an explicit opt-in with `--ref main` and a matching script URL.
 
 ## Fast Path
 
 macOS / Linux:
 
 ```bash
-curl -fsSLo bootstrap_vool.sh https://raw.githubusercontent.com/Parad0x-Labs/vool/v0.7.5-beta/installer/bootstrap_vool.sh
-bash bootstrap_vool.sh --ref v0.7.5-beta
+curl -fsSLo bootstrap_vool.sh https://raw.githubusercontent.com/Parad0x-Labs/vool/v0.7.7-beta/installer/bootstrap_vool.sh
+bash bootstrap_vool.sh --ref v0.7.7-beta
 ```
 
-To pin another release, change the tag in both the script URL and `--ref`. `--ref` takes a branch name or a release tag (`v0.7.5-beta`), not a commit hash:
+To pin another release, change the tag in both the script URL and `--ref`. `--ref` takes a branch name or a release tag (`v0.7.7-beta`), not a commit hash:
 
 ```bash
-tmp="$(mktemp)" && curl -fsSLo "$tmp" https://raw.githubusercontent.com/Parad0x-Labs/vool/v0.7.5-beta/installer/bootstrap_vool.sh && bash "$tmp" --ref v0.7.5-beta --install-profile ollama-max && rm -f "$tmp"
+tmp="$(mktemp)" && curl -fsSLo "$tmp" https://raw.githubusercontent.com/Parad0x-Labs/vool/v0.7.7-beta/installer/bootstrap_vool.sh && bash "$tmp" --ref v0.7.7-beta --install-profile ollama-max && rm -f "$tmp"
 ```
 
-On Windows the same pin is `-Ref v0.7.5-beta`.
+On Windows the same pin is `-Ref v0.7.7-beta`.
 
 Windows PowerShell:
 
@@ -66,9 +66,9 @@ bash Probe_VOOL_Stack.sh
 Force a supported install profile instead of taking the auto recommendation:
 
 ```bash
-bash bootstrap_vool.sh --ref v0.7.5-beta --install-profile local-only
+bash bootstrap_vool.sh --ref v0.7.7-beta --install-profile local-only
 
-bash bootstrap_vool.sh --ref v0.7.5-beta --install-profile local-max
+bash bootstrap_vool.sh --ref v0.7.7-beta --install-profile local-max
 ```
 
 ```powershell
@@ -78,11 +78,11 @@ powershell -ExecutionPolicy Bypass -File .\bootstrap_vool.ps1 -InstallProfile lo
 Safe one-line profile shortcuts for macOS / Linux:
 
 ```bash
-tmp="$(mktemp)" && curl -fsSLo "$tmp" https://raw.githubusercontent.com/Parad0x-Labs/vool/v0.7.5-beta/installer/bootstrap_vool.sh && bash "$tmp" --ref v0.7.5-beta --install-profile ollama-only && rm -f "$tmp"
+tmp="$(mktemp)" && curl -fsSLo "$tmp" https://raw.githubusercontent.com/Parad0x-Labs/vool/v0.7.7-beta/installer/bootstrap_vool.sh && bash "$tmp" --ref v0.7.7-beta --install-profile ollama-only && rm -f "$tmp"
 ```
 
 ```bash
-tmp="$(mktemp)" && curl -fsSLo "$tmp" https://raw.githubusercontent.com/Parad0x-Labs/vool/v0.7.5-beta/installer/bootstrap_vool.sh && bash "$tmp" --ref v0.7.5-beta --install-profile ollama-max && rm -f "$tmp"
+tmp="$(mktemp)" && curl -fsSLo "$tmp" https://raw.githubusercontent.com/Parad0x-Labs/vool/v0.7.7-beta/installer/bootstrap_vool.sh && bash "$tmp" --ref v0.7.7-beta --install-profile ollama-max && rm -f "$tmp"
 ```
 
 After install, inspect or switch profiles without editing env vars:
@@ -109,41 +109,93 @@ The probe reports:
 Manual local shortcut:
 
 ```bash
-git clone --branch v0.7.5-beta --depth 1 https://github.com/Parad0x-Labs/vool.git
+git clone --branch v0.7.7-beta --depth 1 https://github.com/Parad0x-Labs/vool.git
 cd vool
 bash Install_And_Run_VOOL.sh
 ```
 
+Removing that source install: `bash installer/uninstall_vool_local.sh` from the
+checkout stops a running VOOL first — only processes proven to belong to that
+install — and removes nothing if it cannot stop it. It keeps your chats and
+settings in `~/.vool_runtime` and says so when it finishes; a fresh install
+finds them there again. Run it again with `--remove-data` to delete them too; it
+asks once, and `--yes` skips the question for scripts. Ollama's own models
+folder is never deleted.
+
 
 ## Linux x86_64 tarball
 
-Download `vool-0.7.5-beta-linux-x86_64.tar.gz` and its `.sha256` sidecar from the
-[v0.7.5-beta release](https://github.com/Parad0x-Labs/vool/releases/tag/v0.7.5-beta),
+Download `vool-0.7.7-beta-linux-x86_64.tar.gz` and its `.sha256` sidecar from the
+[v0.7.7-beta release](https://github.com/Parad0x-Labs/vool/releases/tag/v0.7.7-beta),
 check it, and run the bundled installer:
 
 ```bash
-curl -fLO https://github.com/Parad0x-Labs/vool/releases/download/v0.7.5-beta/vool-0.7.5-beta-linux-x86_64.tar.gz
-curl -fLO https://github.com/Parad0x-Labs/vool/releases/download/v0.7.5-beta/vool-0.7.5-beta-linux-x86_64.tar.gz.sha256
-sha256sum -c vool-0.7.5-beta-linux-x86_64.tar.gz.sha256
-tar -xzf vool-0.7.5-beta-linux-x86_64.tar.gz
-bash vool-0.7.5-beta-linux-x86_64/install.sh
+curl -fLO https://github.com/Parad0x-Labs/vool/releases/download/v0.7.7-beta/vool-0.7.7-beta-linux-x86_64.tar.gz
+curl -fLO https://github.com/Parad0x-Labs/vool/releases/download/v0.7.7-beta/vool-0.7.7-beta-linux-x86_64.tar.gz.sha256
+sha256sum -c vool-0.7.7-beta-linux-x86_64.tar.gz.sha256
+tar -xzf vool-0.7.7-beta-linux-x86_64.tar.gz
+bash vool-0.7.7-beta-linux-x86_64/install.sh
 ~/.local/bin/vool
 # Server only: ~/.local/bin/vool --headless
 # Remove package: bash ~/.local/share/vool/current/uninstall.sh
+# Also delete saved chats and settings: bash ~/.local/share/vool/current/uninstall.sh --remove-data
 ```
 
 No sudo or system Python is required. The payload lives in `~/.local/share/vool`,
 the command in `~/.local/bin/vool`, and the application menu entry in
 `~/.local/share/applications/vool.desktop`. Add `~/.local/bin` to PATH if needed.
 The desktop opens the local chat in your browser; closing the browser does not
-stop the runtime. Headless mode ends with Ctrl-C. Runtime profiles survive uninstall.
+stop the runtime. Headless mode ends with Ctrl-C. Uninstall stops a running
+VOOL first and removes nothing if it cannot stop it. It keeps your chats, settings
+and memory in `~/.vool_runtime` and says so when it finishes; a fresh install
+finds them there again. To delete them too, delete that folder, or uninstall with
+`--remove-data` and answer its one question (`--yes` skips it for scripts).
+Uninstall never deletes anything outside VOOL's own folders.
 The runtime and lean dependencies are included; Ollama/models and optional
 training/native GTK capabilities are separate. Supported package test targets:
 Ubuntu 22.04 and 24.04 on x86_64. The tarball is the only Linux package in 0.7.5.
 
+### Commands in chat on Linux
+
+VOOL runs every command you ask for in chat inside a safety box, so a command can only
+touch your workspace. On Linux that box is built by bubblewrap. Everything else in VOOL
+works without it; without it, VOOL says that it can't run commands yet.
+
+```bash
+sudo apt install bubblewrap
+```
+
+Ubuntu 24.04 and newer also stop bubblewrap from starting until it is allowed to create
+its own user namespace. This one-time AppArmor profile allows that for bubblewrap only
+(the rest of the system keeps the restriction):
+
+```bash
+sudo tee /etc/apparmor.d/bwrap >/dev/null <<'PROFILE'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+PROFILE
+sudo apparmor_parser -r /etc/apparmor.d/bwrap
+```
+### Local model first steps (Linux)
+
+The Linux package does not include a local model server. VOOL uses
+[Ollama](https://ollama.com) for local models. If Ollama is not on the computer yet,
+install it from [ollama.com](https://ollama.com) and start it. VOOL then picks a local
+model that fits the machine by itself — a qwen3 model, for example `qwen3:4b` on a
+smaller computer without a graphics card. If that model is not downloaded yet,
+`ollama pull qwen3:4b` (or the model VOOL names) fetches it. Before the model can
+answer, VOOL checks it once on your computer: press **Use this model** under **Settings → Models &
+Providers → This Mac** (or **This computer**). On a computer without a graphics card the check can
+take several minutes.
+[Run a local model](guides/local-models.md) has the details.
+
 From 0.7.5 on, the tarball install updates inside VOOL. With "Go online on its own" on
 (Settings > Privacy & Permissions), VOOL checks for a new version when it starts and once a
-day, and shows a notice. Press Download and update. The new version is installed next to
+day, and shows a notice. Press Update. The new version is installed next to
 the running one in `~/.local/share/vool/versions/`, and `current` switches to it in one step.
 If the new version does not start properly, VOOL switches back to the previous one by
 itself. A manual Roll back button is not offered for the tarball install yet.
@@ -229,7 +281,7 @@ If you already have a verified archive digest, pass it to the bootstrap script w
 
 - VOOL API health: `http://127.0.0.1:11435/healthz`
 - VOOL trace rail: `http://127.0.0.1:11435/trace`
-- `.null` (web0) browser: `http://127.0.0.1:11435/web0`
+- Special web addresses page: `http://127.0.0.1:11435/web0`
 
 ## Manual Developer Setup
 
@@ -253,7 +305,7 @@ python -m apps.vool_api_server
 Optional local surfaces:
 
 ```bash
-python -m apps.vool_agent --interactive
+python -m apps.vool_agent --input "<message>"
 python -m apps.meet_and_greet_server
 python -m apps.brain_hive_watch_server
 ```
@@ -311,7 +363,7 @@ The convenience launchers (on macOS every `*.sh` launcher also gets a double-cli
 
 - Chat with VOOL (the primary surface, VOOL's own chat page at `/chat`) — macOS / Linux: `Open_Chat.sh` · Windows: `Open_Chat.bat`
 - Start the VOOL API — macOS / Linux: `Start_VOOL.sh` · Windows: `Start_VOOL.bat`
-- Open the `.null` (web0) browser — macOS / Linux: `Open_Web0.sh` · Windows: `Open_Web0.bat`
+- Open the special web addresses page — macOS / Linux: `Open_Web0.sh` · Windows: `Open_Web0.bat`
 - Terminal chat — macOS / Linux: `Talk_To_VOOL.sh` · Windows: `Talk_To_VOOL.bat`
 - Stop every VOOL process + disable auto-restart — macOS / Linux: `Stop_VOOL.sh` · Windows: `Stop_VOOL.bat`
 - Machine/provider probe — macOS / Linux: `Probe_VOOL_Stack.sh` · Windows: `Probe_VOOL_Stack.bat`
@@ -329,7 +381,7 @@ On macOS the Stop control boots out the launchd keep-alive agent and frees port 
 
 ## Web Access (opt-in)
 
-VOOL is local-first. Live web lookup (`web.search`, `web.fetch`, `web.research`, browser render) is opt-in and OFF by default, so a fresh runtime never reaches out to the network for answers unless you deliberately turn it on.
+VOOL is local-first. Live web lookup (`web.search`, `web.fetch`, `web.research`, browser render) is opt-in and OFF by default: a fresh runtime does not search or browse for answers unless you deliberately turn it on. That includes live facts such as weather or market prices: they are fetched from public web services only while Web lookups is on. Local Only mode and the local-only install profile block those too.
 
 **Local-only profile:** the local-only profile (`VOOL_INSTALL_PROFILE=local-only`) is a hard "nothing leaves the box" guarantee. It keeps live web lookup OFF and that guarantee **overrides** the opt-in — `VOOL_ENABLE_WEB=1` will not turn web on while local-only is active. To use live web lookup, run a **non-local-only profile** (and/or set `VOOL_ENABLE_WEB=1` when not local-only).
 
@@ -376,6 +428,21 @@ In chat, use `/dial <name>.null "<task>"`. While dial is off, the CLI prints how
 - The supported lane is the local-first runtime. Hive, mesh and peer networking are retained experimental research and are off in releases.
 - The strongest default install lane is still accurate auto selection from current hardware and configured providers.
 - Safe machine reads are intentionally narrow: Desktop, Downloads, and Documents are supported; arbitrary filesystem reads outside the active workspace are not.
+
+## Local Model By Hardware
+
+With Ollama, VOOL picks the largest local Qwen model the machine can run (`core/hardware_tier.py`):
+
+| Model | GPU memory | or system memory | Apple Silicon memory |
+|---|---|---|---|
+| `qwen2.5:72b` | 48 GB | 80 GB | 96 GB |
+| `qwen2.5:32b` | 20 GB | 48 GB | 64 GB |
+| `qwen2.5:14b` | 10 GB | 24 GB | 36 GB |
+| `qwen2.5:7b` | 4 GB | 12 GB | 12 GB |
+| `qwen2.5:3b` | 2 GB | 6 GB | 6 GB |
+| `qwen2.5:0.5b` | less | less | less |
+
+To use a different Ollama model, set `VOOL_OLLAMA_MODEL` (for example `VOOL_OLLAMA_MODEL=mistral:7b`) before starting VOOL.
 
 ## Troubleshooting
 

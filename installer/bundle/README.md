@@ -11,11 +11,11 @@ not ship or patch OpenClaw.
 | Embedded Python + lean runtime deps | ~90 MB | `pydantic, cryptography, requests, pynacl, keyring, psutil, pyyaml, starlette, uvicorn, solders`. **No torch/transformers** — those are training-only and never imported by the server. |
 | VOOL source (`app/`) | ~15 MB | all runtime packages (verified by running the staged bundle) |
 | Ollama | ~3.2 GB with the current official Windows runtime | `ollama.exe` plus the complete `lib\ollama\` runner/DLL support tree, bundled |
-| Model (`models/`) | 0 or ~5.2 GB | first-run download by default; embedded with `-IncludeModel` |
+| Model (`models/`) | 0 or ~4 GB | first-run download by default; embedded with `-IncludeModel` |
 
-**Memory:** local answers need at least 10 GB of RAM on a PC without a graphics card. qwen3:8b
-needs about 6.4 GB, and on the CPU VOOL lets a model use 70% of RAM, so it fits from about 9.1 GB.
-With less, VOOL refuses to start the model and says so; a cloud key still works.
+**Memory:** the bundle's model is qwen3.5:4b (Mac 0.8's base tier). A PC without a graphics card gets it
+as the daily model from 11 GB of RAM (`core/hardware_tier.py` TIERS).
+On a PC too small for it, VOOL refuses to start the model and says so; a cloud key still works.
 
 Result: a **multi-GB installer** with the current official Ollama runtime (model on first run) or a
 larger offline installer (`-IncludeModel`). The exact size follows the official Ollama backend
@@ -28,7 +28,7 @@ payloads and selected model; this builder does not download a model unless `-Inc
 $stage = "C:\vool-build\bundle"
 $outDir = "C:\vool-build\dist"
 installer\bundle\build_bundle.ps1 -Stage $stage -OllamaExe "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
-#    (add -IncludeModel for the fully-offline ~5 GB bundle)
+#    (add -IncludeModel for the fully-offline ~4 GB bundle)
 
 # 2. compile the installer (Inno Setup 6; install once via: winget install JRSoftware.InnoSetup)
 $appVersion = & "$stage\python\python.exe" -c "import sys; sys.path.insert(0, r'$stage\app'); from core.app_version import VOOL_VERSION; print(VOOL_VERSION)"
@@ -189,10 +189,14 @@ entry opens `/chat` in the local system browser. `vool --headless --port 11435`
 serves the API only. Models/Ollama remain a separate setup step. Closing the
 browser does not stop the server; stop the launcher process when finished.
 
-`bash ~/.local/share/vool/current/uninstall.sh` removes owned package files and
-preserves runtime profiles. Installation verifies payload checksums, refuses
-unrelated files and switches an active symlink only after staging succeeds.
-Previous installed versions remain available until uninstall.
+`bash ~/.local/share/vool/current/uninstall.sh` stops a running VOOL first and
+removes nothing if it cannot stop it. It removes owned package files and keeps
+your chats and settings in `~/.vool_runtime`, and says so when it finishes; a
+fresh install finds them there again. To delete them too, delete that folder,
+or uninstall with `--remove-data`; it asks once, and `--yes` skips the question for scripts. It
+never deletes anything outside VOOL's own folders. Installation verifies payload
+checksums, refuses unrelated files and switches an active symlink only after
+staging succeeds. Previous installed versions remain available until uninstall.
 
 Updater hook: `vool_install_linux_bundle` in the package's `install.sh`.
 The updater verifies/extracts the tarball, then calls `bash install.sh`.

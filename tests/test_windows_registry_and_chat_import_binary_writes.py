@@ -1,5 +1,8 @@
 """The chat-import upload, the online catalog key and the catalog file are opened with O_BINARY (K5).
 
+0.8: Mac 0.8 keeps a chat-import upload in memory and writes only an empty receipt, so no upload byte is written to
+a file in any mode; the upload row checks that instead.
+
 On Windows ``os.open`` without ``O_BINARY`` hands back a text-mode descriptor, and ``os.fdopen(fd, "wb")``
 keeps that mode: every 0x0A written lands as 0x0D 0x0A. A zip upload, a raw 32-byte Ed25519 key and
 the canonical catalog document are bytes, so each must be opened binary. ``os.O_BINARY`` gets the
@@ -41,9 +44,9 @@ def test_chat_import_upload_is_opened_binary(opened, tmp_path, monkeypatch) -> N
     runtime_paths.configure_runtime_home(tmp_path / "home")
     try:
         staged = flow.stage_upload(b"PK\x03\x04\n\r\n\x1a")
-        path = flow._UPLOADS[staged["upload_id"]]
-        assert _binary(opened, path)
-        assert path.read_bytes() == b"PK\x03\x04\n\r\n\x1a"
+        upload = flow._UPLOADS[staged["upload_id"]]
+        assert upload.content == b"PK\x03\x04\n\r\n\x1a"
+        assert upload.receipt.read_bytes() == b"", "no upload byte reaches a file"
     finally:
         flow._discard_uploads()
         runtime_paths.configure_runtime_home(None)

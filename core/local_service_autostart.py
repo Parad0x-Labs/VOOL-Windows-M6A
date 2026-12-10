@@ -26,6 +26,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from core.secret_env import child_env
+
 # Services currently being started, so a second concurrent request waits instead of spawning a duplicate.
 _STARTING: set[str] = set()
 _LOCK = threading.Lock()
@@ -134,7 +136,7 @@ def ensure_service(svc: LocalService, *, sleep: Callable[[float], None] = time.s
         creationflags = (subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW) if os.name == "nt" else 0
         try:
             child = launcher(
-                list(svc.argv), cwd=svc.cwd, env={**os.environ, **svc.env},
+                list(svc.argv), cwd=svc.cwd, env={**child_env(), **svc.env},
                 stdout=log_handle, stderr=log_handle, stdin=subprocess.DEVNULL,
                 creationflags=creationflags,
                 start_new_session=True,  # detach: the server outlives this request

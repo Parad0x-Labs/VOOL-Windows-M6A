@@ -54,14 +54,15 @@ def _wav() -> bytes:
 
 
 #: One file per externally decoded format, with the door's refusal exactly as it reads on macOS and
-#: Linux before and after this change. These literals must not move by a byte.
+#: Linux before and after this change. These literals must not move by a byte (re-pinned once to Mac 0.8.0's
+#: "reader" wording at the 0.8 merge).
 EXTERNAL_FORMATS = [
     (
         "pdf",
         "report.pdf",
         "application/pdf",
         native_text_pdf,
-        "report.pdf is PDF, and this machine is missing a PDF decoder (PDFKit or pypdf), so it cannot be read. "
+        "report.pdf is PDF, and this machine is missing a PDF reader (PDFKit or pypdf), so it cannot be read. "
         "It was not accepted.",
     ),
     (
@@ -131,6 +132,9 @@ def _host(monkeypatch: pytest.MonkeyPatch, system: str, tmp_path: Path) -> Itera
         patch.setattr(platform, "system", lambda: system)
         patch.setattr(_sandbox, "_SANDBOX_EXEC", str(tmp_path / "no-sandbox-exec"))
         patch.setattr(subprocess, "Popen", _refuse_spawn)
+        # Mac 0.8.0 confines decoders on Linux too, and finds out by starting a probe; this host has no Linux
+        # sandbox either, so no probe is started and every spawn left is the door's own.
+        patch.setattr(_sandbox, "_linux_backend", lambda: "")
         yield spawned
 
 
@@ -223,7 +227,7 @@ def test_on_windows_a_decoder_that_is_really_missing_is_still_named_as_missing(
         {
             "ok": False,
             "error": "xls_decoder_unavailable",
-            "message": "q3.xls is Legacy Excel workbook (.xls), and this machine is missing the pinned xlrd decoder "
+            "message": "q3.xls is Legacy Excel workbook (.xls), and this machine is missing the pinned xlrd reader "
             "(xlrd==2.0.2), so it cannot be read. It was not accepted.",
         },
     )

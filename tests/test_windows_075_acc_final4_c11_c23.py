@@ -116,13 +116,14 @@ def _served_c11(chat, machine, monkeypatch, *, mode: str, served: str, page_ok: 
 
     real_read = fast_paths_web.maybe_handle_url_read
 
-    def url_read_after_a_served_call(agent: Any, text: str, *, session_id: str, source_context: Any):
+    def url_read_after_a_served_call(agent: Any, text: str, *, session_id: str, source_context: Any, **kwargs: Any):
+        # Mac 0.8.0 passes more keywords to the URL read (persona, ...); they go through to the real read.
         ledger.record_served_usage(
             source_context,
             {"provider_id": "ollama-local:test", "model_id": "test", "prompt_tokens": 900, "output_tokens": 40},
             authored=(served == "authored"),
         )
-        return real_read(agent, text, session_id=session_id, source_context=source_context)
+        return real_read(agent, text, session_id=session_id, source_context=source_context, **kwargs)
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(policy_engine, "allow_web_fallback", lambda: True)
@@ -141,7 +142,8 @@ def test_on_windows_steves_c11_publishes_the_fetched_page_served(chat, machine, 
     reply, opened = _served_c11(chat, machine, monkeypatch, mode=mode, served=served)
     assert opened == [PAGE_URL], reply
     assert WITHHELD not in reply and "no usable rows" not in reply, reply
-    assert PAGE_TEXT in reply and f"Fetched `{PAGE_URL}`" in reply, reply
+    # Mac 0.8.0's own URL read heads the page "Here is the text of the page (`URL`):" (it said "Fetched `URL`").
+    assert PAGE_TEXT in reply and f"(`{PAGE_URL}`)" in reply, reply
     assert "page is fine" not in reply, reply  # the model's words never stand in for the page
 
 

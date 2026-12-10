@@ -22,9 +22,10 @@ param(
   [string]$Stage = "G:\vool-build\bundle",
   [string]$PythonVersion = "3.12.7",
   [string]$OllamaExe = "G:\Ollama\ollama.exe",
-  # qwen3:8b is the certified local author. qwen2.5:7b fails the local-model certification
-  # (result_continuation, missing_tool_calls), so VOOL refuses to let it write answers.
-  [string]$Model = "qwen3:8b",
+  # qwen3.5:4b, Mac 0.8's base tier and last-resort default (core.install_recommendations.
+  # LAST_RESORT_LOCAL_MODEL): the model a CPU-only PC gets from 11 GB (core.hardware_tier TIERS).
+  # qwen2.5:7b fails the local-model certification (result_continuation, missing_tool_calls).
+  [string]$Model = "qwen3.5:4b",
   [switch]$IncludeModel,
   # The dotnet that publishes the broker (SDK 10.0.402), and an optional local package folder.
   [string]$Dotnet = "dotnet",
@@ -82,7 +83,10 @@ if ($LASTEXITCODE -ne 0) { throw "Embedded Python pip bootstrap failed." }
 # (build_macos_app.sh; tests/test_windows_bundle_runtime_parity.py keeps the two in step):
 # zstandard is imported by the served command surface at startup, so without it the API refuses
 # to serve; reportlab + markdown-it-py render PDFs; the eth/x402/web3 packages are the wallet's
-# EVM signing and the x402 SDK; tzdata is the zone database zoneinfo reads on Windows.
+# EVM signing and the x402 SDK; tzdata is the zone database zoneinfo reads on Windows. Since Mac 0.8.0
+# the macOS bundle ships the project's base dependencies plus the companion, evm, x402, desktop, keys and
+# browser extras (ops/macos_locked_requirements.py EXTRAS), so this list also names idna, dulwich, xxhash,
+# fido2 + hidapi (a security key for the wallet) and playwright (the browser window), as macOS ships them.
 # Every package below is pinned by version and sha256 to the one uv.lock pins, the set CI tests
 # (requirements-windows-build.txt, requirements-windows-runtime.txt). The wheelhouse is downloaded with
 # --require-hashes, and the install reads only the wheelhouse (--no-index), so it can take no other
@@ -100,10 +104,11 @@ if (Test-Path $Wheelhouse) { Remove-Item $Wheelhouse -Recurse -Force }
 if ($LASTEXITCODE -ne 0) { throw "Embedded Python runtime wheelhouse download failed (a pin or a sha256 does not match)." }
 & $py -m pip install --no-build-isolation --no-warn-script-location -q --no-index --find-links=$Wheelhouse `
     pydantic "cryptography>=50.0.0" "anyio>=4.14.2" requests pynacl keyring psutil pyyaml "starlette>=1.3.1,<2.0" "uvicorn>=0.30,<1.0" solders `
-    pywebview pythonnet "pypdf==6.21.2" "xlrd==2.0.2" "reportlab==5.1.0" "markdown-it-py==4.2.0" `
+    pywebview pythonnet "pypdf==7.1.1" "xlrd==2.0.2" "reportlab==5.1.0" "markdown-it-py==4.3.0" `
     zstandard tzdata `
     "eth-abi>=6.0" "eth-utils>=6.0" "eth-account>=0.13" `
-    "x402[evm]==2.25.0" "web3==8.0.0"
+    "x402[evm]==2.28.0" "web3==8.0.0" `
+    idna dulwich xxhash "fido2==2.2.1" "hidapi==0.15.0" "playwright>=1.52,<2.0"
 if ($LASTEXITCODE -ne 0) { throw "Embedded Python runtime dependency installation failed." }
 Remove-Item -LiteralPath $Wheelhouse -Recurse -Force -ErrorAction SilentlyContinue
 # pytest, so `workspace.run_tests` can run pytest in a marked folder: the sandbox runs `pytest` and
@@ -155,10 +160,13 @@ New-Item -ItemType Directory -Force $appDir | Out-Null
 # e.g. vool-database) resolved from the app root at run time -- a bundle without them ships a
 # runtime with an empty library and catalog. `channels` was deleted from the tree (e7b1bd31)
 # and is removed here with them added, mirroring build_macos_app.sh's SRC_PACKAGES.
-foreach ($d in @("apps", "core", "adapters", "storage", "network", "relay", "retrieval", "sandbox", "tools", "ops", "installer", "config", "skills", "plugins")) {
+# `vendor\nebula-media` is the Media Studio worker (MIT, see its LICENSE): found beside the code.
+foreach ($d in @("apps", "core", "adapters", "storage", "network", "relay", "retrieval", "sandbox", "tools", "ops", "installer", "config", "skills", "plugins", "vendor\nebula-media")) {
   $src = Join-Path $RepoRoot $d
   if (-not (Test-Path $src)) { throw "staging list names a package absent from the repo: $d" }
-  Copy-Item $src (Join-Path $appDir $d) -Recurse -Force
+  $dest = Join-Path $appDir $d
+  New-Item -ItemType Directory -Force (Split-Path -Parent $dest) | Out-Null
+  Copy-Item $src $dest -Recurse -Force
 }
 # Canonical project grounding reads only this small allowlist (core/canonical_project_knowledge.py
 # _ALLOWLIST; tests/test_bundle_tooling.py keeps the two lists identical). Ship the same sources in

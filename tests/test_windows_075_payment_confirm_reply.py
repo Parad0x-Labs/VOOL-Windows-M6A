@@ -375,4 +375,9 @@ def test_only_the_windows_chat_page_refresh_pulls_the_line_once_per_payment(monk
     assert (pulls, keyed) == (windows, windows)
     if not windows:
         assert "wallet_payment_update" not in page
-        assert page == vool_chat_page._windows_cloud_off(vool_chat_page._VOOL_CHAT_HTML), "the Mac page, byte for byte"
+        # Since the 0.8 merge the port's one-button session menu is served on every host
+        # (_host_chat_template), so off Windows the page is the Mac page plus that menu only.
+        mac_page = vool_chat_page._VOOL_CHAT_HTML
+        for mac, port in vool_chat_page._WINDOWS_SESSION_MENU:
+            mac_page = mac_page.replace(mac, port, 1)
+        assert page == vool_chat_page._windows_cloud_off(mac_page), "the Mac page plus the session menu, byte for byte"

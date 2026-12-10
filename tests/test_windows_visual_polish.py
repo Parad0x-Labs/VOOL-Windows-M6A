@@ -107,8 +107,13 @@ def _is_colour_emoji(ch: str) -> bool:
 
 
 def test_v8_settings_menu_icons_are_all_monochrome_symbols():
+    # Mac 0.8: a group named in SETTINGS_NAV_ICONS is drawn with a line icon, so its glyph may be empty
+    # (the new "phone" group); any glyph that is drawn must still be a monochrome symbol.
+    nav_map = re.search(r"const SETTINGS_NAV_ICONS = \{(.*?)\};", SETTINGS_HTML, flags=re.S)
+    line_icons = set(re.findall(r"(\w+):\s*'", nav_map.group(1))) if nav_map else set()
     for group in _settings_groups():
         icon = group.get("icon", "")
-        assert icon and not any(_is_colour_emoji(ch) for ch in icon), (group["id"], icon)
+        assert icon or group["id"] in line_icons, (group["id"], icon)
+        assert not any(_is_colour_emoji(ch) for ch in icon), (group["id"], icon)
     assert "&#127760;" not in SETTINGS_HTML, "the Language label must not use the colour globe emoji"
     assert "font-variant-emoji:text" in " ".join(_rules_for(SETTINGS_CSS, ".nav-item .ico"))

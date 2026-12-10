@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -116,6 +117,24 @@ def _create_table(db_path: str) -> None:
         conn.close()
 
 
+def _ensure_table(conn: Any) -> None:
+    """Create the table if it is missing. Right after the app starts, its other stores are still
+    creating their own tables on other connections; SQLite then reports "database schema has
+    changed" for this script, which made the first certification of a fresh home answer 500
+    (CI #715, wallet home journey). The script only creates what is missing, so it is retried.
+
+    Mac 0.8.0's table step, kept with its retry. This port's own calls create the table once per
+    database under the write lock (`_create_table`, `_with_table`), which also answers CI #715."""
+    for attempt in range(5):
+        try:
+            conn.executescript(_TABLE_SQL)
+            return
+        except sqlite3.OperationalError as exc:
+            if "schema has changed" not in str(exc) or attempt == 4:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -224,16 +243,17 @@ def latest_certification_run(
     *,
     provider_name: str,
     model_name: str,
+    fingerprint: str = "",
     db_path: str | Path | None = None,
 ) -> dict[str, Any] | None:
+    """The newest run of this model, or with ``fingerprint`` the newest run taken under exactly that one."""
+    where = "provider_name = ? AND model_name = ?" + (" AND fingerprint = ?" if fingerprint else "")
+    args = (provider_name, model_name, *((fingerprint,) if fingerprint else ()))
+
     def work(conn: sqlite3.Connection) -> dict[str, Any] | None:
         row = conn.execute(
-            """
-            SELECT * FROM local_model_tool_certification_runs
-            WHERE provider_name = ? AND model_name = ?
-            ORDER BY started_at DESC LIMIT 1
-            """,
-            (provider_name, model_name),
+            f"SELECT * FROM local_model_tool_certification_runs WHERE {where} ORDER BY started_at DESC LIMIT 1",
+            args,
         ).fetchone()
         return _row_payload(row) if row else None
 

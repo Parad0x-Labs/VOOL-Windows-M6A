@@ -43,10 +43,17 @@ def _plan(text: str, raw: str):
 
 
 def test_steves_split_is_taken_by_the_conductor_off_windows(monkeypatch) -> None:
+    """Mac 0.8.0 fixed the same split itself: its planner leaves a single web-address read to the URL-read lane on
+    every host, so off Windows the conductor declines Steve's R21 too and the planner is never asked."""
     monkeypatch.setattr(gate, "_IS_WINDOWS", False)
-    plan = _plan(STEVE_R21, _steve_split(STEVE_R21))
-    assert plan is not None
-    assert [node.operation for node in plan.nodes] == ["unresolved", "factual_explanation"]
+    asked: list[str] = []
+
+    def ask(_system: str, user: str) -> str:
+        asked.append(user)
+        return _steve_split(STEVE_R21)
+
+    assert plan_conductor_turn(STEVE_R21, ask_model=ask) is None
+    assert asked == []
 
 
 @pytest.mark.parametrize("text", [
@@ -86,12 +93,15 @@ def test_on_windows_a_page_read_and_what_it_says_is_left_to_the_url_lane(monkeyp
     ])),
 ])
 def test_on_windows_a_second_request_keeps_the_conductor(monkeypatch, text, raw) -> None:
+    """The Windows page-read wall changes nothing here: the turn is planned (or, under Mac 0.8.0's own web-address
+    rule, declined) exactly as off Windows."""
     monkeypatch.setattr(gate, "_IS_WINDOWS", True)
     on = _plan(text, raw)
     monkeypatch.setattr(gate, "_IS_WINDOWS", False)
     off = _plan(text, raw)
-    assert on is not None and off is not None
-    assert [n.operation for n in on.nodes] == [n.operation for n in off.nodes]
+    assert (on is None) == (off is None), (on, off)
+    if on is not None and off is not None:
+        assert [n.operation for n in on.nodes] == [n.operation for n in off.nodes]
 
 
 def test_on_windows_steves_r21_fetches_the_page_served(chat, machine, monkeypatch) -> None:

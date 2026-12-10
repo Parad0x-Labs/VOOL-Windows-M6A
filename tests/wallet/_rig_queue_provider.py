@@ -43,7 +43,7 @@ class QueueProvider:
 
             def do_GET(self) -> None:
                 if self.path.startswith("/api/tags") or self.path.startswith("/api/ps"):
-                    return self._send({"models": [{"name": MODEL, "model": MODEL, "size": 1, "size_vram": 1, "details": {"parameter_size": "2B", "quantization_level": "Q4_K_M"}}]})
+                    return self._send({"models": [{"name": MODEL, "model": MODEL, "size": 1, "size_vram": 1, "details": {"parameter_size": "4B", "quantization_level": "Q4_K_M"}}]})
                 return self._send({"version": "0.0.0-queue-stub"})
 
             def do_POST(self) -> None:

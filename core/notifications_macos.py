@@ -32,7 +32,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from core import posix_tools
+from core import apple_developer_tools, posix_tools
 
 HELPER_APP_NAME = "VOOL Notifications.app"
 HELPER_DISPLAY_NAME = "VOOL Notifications"
@@ -322,7 +322,7 @@ def helper_executable(app: Path) -> Path:
 
 
 def toolchain_available() -> bool:
-    return platform.system() == "Darwin" and posix_tools.executable(SWIFTC) and posix_tools.executable(CODESIGN)
+    return platform.system() == "Darwin" and apple_developer_tools.installed(SWIFTC) and posix_tools.executable(CODESIGN)
 
 
 def _target(arch: str | None, min_macos: str) -> str:

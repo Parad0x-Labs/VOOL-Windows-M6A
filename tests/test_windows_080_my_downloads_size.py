@@ -7,6 +7,10 @@ person's own known folder; any other name, and every platform off Windows, searc
 
 Driven through core.file_size_answer.size_answer_for_ask with a seeded home and a second "drive" holding two more
 Downloads folders.
+
+Mac 0.8.0 searches the plugged-in drives only when the ask names them (runtime_execution_tools._find_folder_roots), so
+off Windows, and for any other folder name on Windows, the search now stays in the home: the data drive's folders are
+no longer found. The Windows rule above still answers with the person's own known folder first.
 """
 
 from __future__ import annotations
@@ -50,23 +54,28 @@ def test_on_windows_my_downloads_folder_is_the_persons_own(machine, monkeypatch)
     assert Path(answer["details"]["matches"][0]) == (machine[0] / "Downloads").resolve()
 
 
-def test_off_windows_the_ask_still_searches_every_drive_as_mac_does(machine, monkeypatch) -> None:
+def test_off_windows_the_ask_searches_the_home_as_mac_does(machine, monkeypatch) -> None:
     monkeypatch.setattr(gate, "_IS_WINDOWS", False)
     answer = size_answer_for_ask(ASK)
-    assert answer["details"]["match_count"] == 3
-    assert answer["response_text"].startswith("I found 3 folders called 'Downloads'")
+    assert answer["ok"] and answer["response_text"] == "The Downloads folder is 2.9 KB.", answer["response_text"]
+    assert answer["details"]["match_count"] == 1
+    assert Path(answer["details"]["matches"][0]).resolve() == (machine[0] / "Downloads").resolve()
 
 
-def test_on_windows_another_folder_name_still_searches_every_drive(machine, monkeypatch) -> None:
+def test_on_windows_another_folder_name_is_searched_as_mac_does(machine, monkeypatch) -> None:
     monkeypatch.setattr(gate, "_IS_WINDOWS", True)
     answer = size_answer_for_ask("whats the total size of the Taxes 2025 folder in my documents?")
-    assert answer["details"]["match_count"] == 2, answer["response_text"]
+    assert answer["details"]["match_count"] == 1, answer["response_text"]
+    assert Path(answer["details"]["matches"][0]).resolve() == (machine[0] / "Documents" / "Taxes 2025").resolve()
 
 
 def test_on_windows_a_missing_downloads_folder_falls_back_to_the_search(machine, monkeypatch) -> None:
     monkeypatch.setattr(gate, "_IS_WINDOWS", True)
-    home, _drive = machine
+    home, drive = machine
     (home / "Downloads" / "photos.zip").unlink()
     (home / "Downloads").rmdir()
     answer = size_answer_for_ask(ASK)
-    assert answer["details"]["match_count"] == 2
+    # The search Mac runs: the home only, so no other drive's Downloads is offered as the person's own.
+    assert not answer["ok"], answer["response_text"]
+    assert "couldn't find a folder called 'Downloads'" in answer["response_text"], answer["response_text"]
+    assert str(drive) not in str(answer)

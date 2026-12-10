@@ -10,8 +10,8 @@ both hold:
 
 * a cloud key is stored: a provider's key slot (``llm.cloud.<provider>``, the slots
   ``core.cloud_providers.PROVIDERS`` names) is in the credential index on disk. A key in an
-  environment variable is not a stored key, and the endpoint slots (``llm.cloud.usepod_origin``,
-  ``llm.cloud.custom_base_url``) are not keys;
+  environment variable is not a stored key, and the endpoint slots (``llm.cloud.custom_base_url``,
+  and the retired ``llm.cloud.usepod_origin`` an older profile may still hold) are not keys;
 * the owner has turned cloud on: the cloud routing consent in ``cloud_escalation.json``
   (``free_cloud_enabled``, or a ``mode`` of ``ask`` or ``auto``). It is the consent
   ``core.cloud_transport`` already reads before a model call. Saving an OpenRouter key in
@@ -209,11 +209,15 @@ def _cloud_hosts() -> frozenset[str]:
     except Exception:
         pass
     try:
-        from core.usepod.discovery import configured_origin
+        # 0.8: UsePod left core (Mac v0.8.0-beta). Its retired origin stays a cloud host here, so the
+        # gate still refuses it before opt-in; plugin_migration is where Mac keeps that origin.
+        from core.plugin_migration import SERVICES
 
-        host = str(urlsplit(configured_origin()).hostname or "").lower()
-        if host:
-            hosts.add(host)
+        for service in SERVICES:
+            if service.get("kind") == "model_provider":
+                host = str(urlsplit(str(service.get("origin") or "")).hostname or "").lower()
+                if host:
+                    hosts.add(host)
     except Exception:
         pass
     return frozenset(hosts)
@@ -253,12 +257,12 @@ def _custom_endpoint_host() -> str:
 
 def is_cloud_provider_request(url: str, provider_id: str = "") -> bool:
     """Whether a request goes to a cloud model provider, by its host: a provider's base URL host,
-    openrouter.ai, the UsePod origin, or the owner's custom endpoint.
+    openrouter.ai, the retired UsePod origin, or the owner's custom endpoint.
 
     A URL that names this machine or the LAN (a loopback name, a loopback or private address) is
-    never one, whatever it is configured as: a UsePod origin or custom endpoint on the owner's own
-    hardware is local. The declared ``provider_id`` is not used: other services share ids with
-    model providers (the calendar adapter declares ``google``)."""
+    never one, whatever it is configured as: a custom endpoint on the owner's own hardware is
+    local. The declared ``provider_id`` is not used: other services share ids with model
+    providers (the calendar adapter declares ``google``)."""
     host = str(urlsplit(str(url or "")).hostname or "").lower().rstrip(".")
     if not host or _literal_local(url):
         return False

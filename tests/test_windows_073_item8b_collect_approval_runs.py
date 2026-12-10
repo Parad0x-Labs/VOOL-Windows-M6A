@@ -73,11 +73,15 @@ def _post(talk, text: str, *, turn_id: str, token: str = "") -> dict[str, Any]:
     return json.loads(raw.decode("utf-8"))
 
 
-def test_served_an_approved_market_collect_runs(machine, chat, monkeypatch) -> None:
+def test_served_an_approved_market_collect_runs(machine, chat, enable_web, monkeypatch) -> None:
+    """Web lookups are on for the turn (Mac 0.8.0 refuses a live-data ask at the front door when they are off);
+    the tool's own web check is held off, so it answers with its own refusal and nothing goes to the network."""
+    from core import market_data
+
+    monkeypatch.setattr(market_data, "_web_on", lambda _source_context: False)
     talk = chat(machine["desktop"])
     _stub_model(talk, monkeypatch)
     ran: list[dict[str, Any]] = []
-    from core import market_data
 
     real = market_data._collect
 

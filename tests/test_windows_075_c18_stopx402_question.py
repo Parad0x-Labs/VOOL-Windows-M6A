@@ -57,7 +57,7 @@ def test_on_windows_other_messages_still_reach_the_ordinary_lanes(monkeypatch, t
 def test_on_windows_the_command_itself_still_freezes(monkeypatch):
     monkeypatch.setattr(windows_write_gate, "_IS_WINDOWS", True)
     calls = []
-    monkeypatch.setattr(brake, "_set_frozen", lambda frozen, _wallet_fn: calls.append(frozen) or False)
+    monkeypatch.setattr(brake, "_set_frozen", lambda frozen, _wallet_fn, **_k: calls.append(frozen) or False)  # Mac 0.8: require_pin=
 
     result = brake.maybe_handle_agent_brake("/stopx402", "c18")
 

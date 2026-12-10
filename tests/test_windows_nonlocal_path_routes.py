@@ -411,9 +411,14 @@ def test_a_mode_claim_naming_a_share_is_a_mismatch_without_touch(
     finally:
         permission.reset_mode_permission_state()
 
+    # Mac 0.8 adds its typed reasons to the mismatch answer; every form gets the same answer.
     mismatch = (
         409,
-        {"error": "the workspace in the request does not match this chat's actual workspace; reload the page and approve again"},
+        {
+            "error": "the workspace in the request does not match this chat's actual workspace; reload the page and approve again",
+            "reason": "bypass_workspace_required",
+            "workspace_reason": "workspace_changed",
+        },
     )
     assert recorder.touches == [] and recorder.marker_popen == [], f"{claims}\n{recorder.report()}"
     assert claims == {form.id: (mismatch, mismatch) for form in MARKER_FORMS}

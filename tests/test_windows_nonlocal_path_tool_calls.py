@@ -589,12 +589,16 @@ def server_defined_tools(monkeypatch: pytest.MonkeyPatch):
             error_contract="typed",
             handler="plugin",
             source="plugin:demo",
+            # Mac 0.8 classes a plugin tool that declares no actions by its class floor, and a read_only
+            # floor is not asked in Manual mode. The stand-in declares the network action, so these rows
+            # still prove a partial path is put to the operator first; the floor row is below.
+            permission_actions=("use_network_access",),
         )
     )
     dispatched: list[tuple[str, dict]] = []
 
     def lane(status: str):
-        def run(intent: str, arguments: dict):
+        def run(intent: str, arguments: dict, **_kwargs):  # Mac 0.8 passes source_context=
             dispatched.append((intent, dict(arguments)))
             return executor.ToolIntentExecution(
                 handled=True, ok=True, status=status, response_text="ran", user_safe_response_text="ran",
@@ -696,6 +700,47 @@ def test_an_approved_mcp_or_plugin_call_with_a_partial_path_runs(
             }
 
     assert observed == expected, _differences(observed, expected)
+
+
+def test_a_read_only_plugin_that_declares_nothing_follows_the_class_floor_and_still_meets_the_wall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows_host, server_defined_tools
+) -> None:
+    # Mac 0.8: a plugin tool with no declared actions is classed by its side_effect_class floor. A
+    # read_only floor is `read_files`, which Manual mode allows, so a partial path runs without a card.
+    # The share wall is not part of that decision: a share is still refused before any decision.
+    from core import tool_registry
+    from core.runtime_tool_contracts import RuntimeToolContract
+
+    floor_tool = "demo.floor_reader"
+    tool_registry.register(
+        RuntimeToolContract(
+            intent=floor_tool, description="demo plugin reader with no declared actions",
+            tool_surface="plugin", capability_id=floor_tool, capability_claim="reads a file", supported=True,
+            unsupported_reason="", input_schema={"path": "str"}, output_schema={"ok": "bool"},
+            side_effect_class="read_only", approval_requirement="manual", timeout_policy="60s",
+            retry_policy="none", artifact_emission="none", error_contract="typed", handler="plugin",
+            source="plugin:demo",
+        )
+    )
+    decisions = _spy(monkeypatch, executor, "decide_tool_call")
+    workspace, _home = _local_machine(tmp_path, monkeypatch)
+    context = {"workspace": str(workspace), "operating_mode": "manual"}
+    windows_host.on()
+
+    observed: dict[str, object] = {}
+    expected: dict[str, object] = {}
+    for value in ("\\notes\\x.txt", "/notes/x.txt", "C:notes\\x.txt"):
+        ran = len(server_defined_tools)
+        answer = _execute(floor_tool, {"path": value}, context)
+        observed[value] = (answer.status, [name for name, _ in server_defined_tools[ran:]])
+        expected[value] = (_RAN[_PLUGIN_TOOL], [floor_tool])
+    assert observed == expected, _differences(observed, expected)
+
+    asked, ran = len(decisions), len(server_defined_tools)
+    share = _execute(floor_tool, {"path": "\\\\attkr9\\s\\x"}, context)
+    assert share.status == STATUS, share.response_text
+    assert len(decisions) == asked, "a share reached the permission decision"
+    assert len(server_defined_tools) == ran, "the plugin lane ran a call naming a share"
 
 
 def test_an_mcp_or_plugin_call_naming_a_share_is_refused_at_every_door(

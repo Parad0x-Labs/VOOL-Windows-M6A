@@ -48,8 +48,9 @@ def test_setup_step_sentences_on_a_mac_are_unchanged(monkeypatch) -> None:
 
     _host(monkeypatch, False)
     steps = {step["id"]: step for step in setup_progress.snapshot("en")["steps"]}
-    assert steps["thinking"]["sentence"].startswith("On my Mac")
-    assert steps["name"]["sentence"].endswith("stays on this Mac.")
+    # Mac 0.8.0 words these for any computer; a Mac is served Mac's own text.
+    assert steps["thinking"]["sentence"].startswith("On this computer")
+    assert steps["name"]["sentence"].endswith("stays on this computer.")
 
 
 def test_the_windows_setup_script_never_says_on_my_mac(monkeypatch) -> None:
@@ -62,8 +63,8 @@ def test_the_windows_setup_script_never_says_on_my_mac(monkeypatch) -> None:
     assert "On my Mac" not in script
     assert "this Mac" not in script
     _host(monkeypatch, False)
-    # 0.7.2 draws the animated example from PC_WORDS; the Mac words live there on a Mac.
-    assert "local_title: 'On my Mac'" in _host_setup_script()
+    # 0.7.2 draws the animated example from PC_WORDS; since Mac 0.8.0 its one branch says "On this computer".
+    assert "local_title: 'On this computer'" in _host_setup_script()
 
 
 # ---------------------------------------------------------------------------------------- #16

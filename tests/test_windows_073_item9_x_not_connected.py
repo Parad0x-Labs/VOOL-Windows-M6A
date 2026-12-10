@@ -111,8 +111,10 @@ def test_off_windows_the_x_ask_without_keys_is_unchanged(machine, chat, monkeypa
     session, reply, provenance = _turn(chat, machine)
 
     assert reply != X_NOT_CONNECTED and reply != X_NOT_CONNECTED_LOCAL_ONLY
-    assert WEB_OFF_REFUSAL in reply
-    assert provenance.get("route") == "model_tool_intent_disabled", provenance
+    # Mac 0.8 answers an X read without keys itself (core/x_connect_hint.py), before any lane.
+    from core.x_connect_hint import not_connected_text
+    assert reply == not_connected_text("")
+    assert provenance.get("route") == "x_not_connected", provenance
     assert session.model_rounds == 0
 
 

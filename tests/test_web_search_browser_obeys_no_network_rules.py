@@ -39,6 +39,9 @@ def windows_edge(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, o
     for name in ("VOOL_BROWSER_BINARY", "VOOL_BROWSER_ENGINE", "WEB_SEARCH_PROVIDER_ORDER", "PLAYWRIGHT_ENABLED"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ALLOW_BROWSER_FALLBACK", "1")
+    # Settings > Web lookups on, as the launchers set it (VOOL_ENABLE_WEB): since Mac 0.8.0 web search
+    # runs nothing while it is off (the row that turns it off below says so).
+    monkeypatch.setattr(policy_engine, "allow_web_fallback", lambda: True)
     monkeypatch.setattr(br.sys, "platform", "win32")
     monkeypatch.setattr(windows_write_gate, "_IS_WINDOWS", True)
     program_files = tmp_path / "Program Files (x86)"
@@ -140,12 +143,13 @@ def test_browser_search_switched_off_by_policy_starts_no_browser(windows_edge: d
 
 def test_web_fallback_off_in_policy_starts_no_browser(windows_edge: dict, monkeypatch: pytest.MonkeyPatch) -> None:
     # The shipped default: system.allow_web_fallback is false, and web.allow_browser_fallback
-    # needs it, so a launcher that does not set ALLOW_BROWSER_FALLBACK gets no browser.
+    # needs it, so a launcher that does not set ALLOW_BROWSER_FALLBACK gets no browser. Since Mac 0.8.0
+    # web research stops before any provider while Web lookups is off, and says so.
     monkeypatch.delenv("ALLOW_BROWSER_FALLBACK", raising=False)
     monkeypatch.setattr(policy_engine, "allow_web_fallback", lambda: False)
     result, _context = _search({})
     assert windows_edge["launches"] == []
-    assert "browser_search_skipped:disabled_by_policy" in result.notes
+    assert web_research.WEB_LOOKUPS_OFF_REFUSAL in result.notes
 
 
 def test_the_page_render_door_obeys_a_gateway_denial_too(windows_edge: dict, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -208,8 +212,10 @@ def test_off_windows_the_explicit_veto_still_refuses(monkeypatch: pytest.MonkeyP
 
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
 def test_mac_and_linux_argv_is_unchanged(monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
+    # Since Mac 0.8.0 its own QUIET_FLAGS carry both flags on every platform: off Windows the argv is
+    # Mac's, with each flag once and nothing added by the Windows branch.
     monkeypatch.setattr(br.sys, "platform", platform)
     argv, profile = br._chrome_argv("/fake/chrome", "https://example.com", user_agent="ua", virtual_time_ms=1000, screenshot_path=None)
     br._cleanup_isolated_profile(profile)
-    assert "--disable-component-update" not in argv
-    assert "--disable-sync" not in argv
+    assert argv.count("--disable-component-update") == 1
+    assert argv.count("--disable-sync") == 1

@@ -46,8 +46,8 @@ WALLET_WORDS: tuple[tuple[str, str, int], ...] = (
      "'Device approval is not available on Windows, so a wallet cannot be created with it here. Choose a PIN or a wallet password.'", 1),
     ("rform.appendChild(el('label', null, 'New PIN or password (none for your computer’s own sign-in)'));",
      "rform.appendChild(el('label', null, 'New PIN or password'));", 1),
-    ("el('div', 'vw-cx-env', 'Touch ID / Mac password approval: ' + ((policy.device && policy.device.text) || 'not available on this machine') + '.')",
-     "el('div', 'vw-cx-env', 'Device approval (Mac only): ' + ((policy.device && policy.device.text) || 'not available on this machine') + '.')", 1),
+    ("el('div', 'vw-cx-env', WT('wallet.cred.device_unavailable', 'Touch ID / Mac password approval: not available on this machine.'))",
+     "el('div', 'vw-cx-env', 'Device approval (Mac only): not available on Windows.')", 1),
     ("dev.appendChild(el('h4', null, '2. Recover with Touch ID or your Mac password'));",
      "dev.appendChild(el('h4', null, '2. Recover with device approval (Mac only; not available on Windows)'));", 1),
     ("'Device recovery was set up, but this Mac cannot release the copy right now (' + (d.reason || 'unavailable') + '). Use the backup above.'",
@@ -137,6 +137,11 @@ def as_the_mac_page(page: str, host: str = "win32") -> str:
         page = _without_windows_page_lanes(page)
         page = _without_windows_wallet_review(page)
         pairs += PAYMENT_UPDATE_WORDS
+        # 0.8 (Mac 0.8.0 merge): the machine-wide Local Only switch keeps browser web search on Windows, so the
+        # run-mode note's web/offline line is the Windows one (core.vool_chat_page._WINDOWS_LOCAL_ONLY_KEEPS_SEARCH).
+        from core import vool_chat_page as chat
+
+        pairs += chat._WINDOWS_LOCAL_ONLY_KEEPS_SEARCH
     for mac_text, windows_text in pairs:
         page = page.replace(windows_text, mac_text)
     return page
@@ -156,10 +161,12 @@ def _without_windows_wallet_review(page: str) -> str:
 
 def _without_windows_page_lanes(page: str) -> str:
     """``page`` with the Windows chat page's fetch lanes and brake slash script and its one pre-read guard (the
-    Windows page-lanes fix, core.vool_chat_page._windows_page_lanes) put back to the Mac page, each exactly once."""
+    Windows page-lanes fix, core.vool_chat_page._windows_page_lanes), and its Local Only web note (the machine-wide
+    Local Only switch keeps web search on Windows, core.vool_chat_page._WINDOWS_LOCAL_ONLY_KEEPS_SEARCH), put back to
+    the Mac page, each exactly once."""
     from core import vool_chat_page as chat
 
     page = page.replace(chat._WINDOWS_FETCH_LANES_JS + chat._WINDOWS_BRAKE_SLASH_JS, "", 1)
-    for mac, windows in chat._WINDOWS_PAGE_LANES:
+    for mac, windows in chat._WINDOWS_PAGE_LANES + chat._WINDOWS_LOCAL_ONLY_KEEPS_SEARCH:
         page = page.replace(windows, mac, 1)
     return page

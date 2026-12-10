@@ -98,4 +98,4 @@ def test_new_project_matches_the_setup_folder_step():
 def test_a_stored_project_name_is_shown_as_stored():
     """Existing names are not rewritten or re-derived for display."""
     head = _function(_page(), "function makeProjectHead(pid, name, count, collapsed, lcState)")
-    assert "nameEl.textContent = (proj.root && proj.exists === false) ? (name + ' ⚠') : name;" in head
+    assert "nameEl.textContent = (proj.root && proj.exists === false) ? (name + ' ✕') : name;" in head  # Mac 0.8 mark

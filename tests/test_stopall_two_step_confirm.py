@@ -126,7 +126,7 @@ def test_a_non_owner_stopall_arms_nothing() -> None:
 
 def test_stopx402_stays_one_step(monkeypatch) -> None:
     flips: list[bool] = []
-    monkeypatch.setattr(vool_agent_brake, "_set_frozen", lambda frozen, _w: flips.append(frozen) or False)
+    monkeypatch.setattr(vool_agent_brake, "_set_frozen", lambda frozen, _w, **_k: flips.append(frozen) or False)  # Mac 0.8: require_pin=
     hits, fn = _spy()
     result = maybe_handle_agent_brake("/stopx402", "s1", stopall_fn=fn)
     assert result is not None and result["intent"] == "agent_brake_stop"
@@ -164,7 +164,8 @@ def test_a_confirm_while_a_task_runs_passes_through_to_the_brake() -> None:
     from core.followup_continuity import KIND_PASSTHROUGH, classify_followup
 
     assert classify_followup("/stopall confirm") == KIND_PASSTHROUGH
-    assert classify_followup("yes, stop VOOL", awaiting_confirmation=True) == KIND_PASSTHROUGH
+    # Mac 0.8 dropped awaiting_confirmation; the plain confirm still passes through.
+    assert classify_followup("yes, stop VOOL") == KIND_PASSTHROUGH
 
 
 def _post(text: str, tmp_path, *, client_host: str = "127.0.0.1"):

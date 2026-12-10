@@ -25,6 +25,7 @@ from typing import Any
 
 from core.process_liveness import pid_alive, system_taskkill, system_tool
 from core.runtime_paths import active_vool_home, runtime_home_identity
+from core.secret_env import SecretHandoffError, close_handoff, handoff_spawn_kwargs
 from core.windows_job import CREATE_SUSPENDED, new_kill_on_close_job, resume_suspended
 
 
@@ -47,6 +48,22 @@ class NativeRuntimeError(RuntimeError):
 class _NoHealthRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def _pid_running(pid: int) -> bool:
+    """True while ``pid`` exists (a process this user may not signal still exists)."""
+    if pid <= 1:
+        return False
+    if os.name == "nt":
+        # os.kill(pid, 0) on Windows is TerminateProcess(pid, 0): it would end the runtime it checks.
+        return pid_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def _sha_matches(expected: str, actual: str) -> bool:
@@ -108,13 +125,23 @@ class NativeRuntimeSupervisor:
         self.log_handle: Any | None = None
         self.attached_existing = False
         self.ready_identity: dict[str, Any] = {}
+        # A joined runtime this host took over (the Linux update handoff, see adopt()).
+        self.adopted_pid: int | None = None
 
     @classmethod
     def from_environment(cls, *, module_path: str | Path) -> NativeRuntimeSupervisor:
         module_root = Path(module_path).resolve().parents[2]
         root = Path(os.environ.get("VOOL_PROJECT_ROOT") or module_root).expanduser().resolve()
         mode = str(os.environ.get("VOOL_RUNTIME_MODE") or "wrapper").strip().lower()
-        if mode == "self-contained":
+        # The Linux package runs its window on the system python3 (the distribution's GTK and
+        # WebKitGTK bindings are built for that interpreter only) while the runtime keeps the
+        # package's own interpreter and dependencies: the launcher names that interpreter here.
+        runtime_python = str(os.environ.get("VOOL_RUNTIME_PYTHON") or "").strip()
+        if mode == "self-contained" and runtime_python:
+            # The same isolation the package's headless start uses: no PYTHON* variables and no
+            # user site-packages can reach the runtime from the window's environment.
+            command = [runtime_python, "-B", "-E", "-s", "-m", "apps.vool_api_server"]
+        elif mode == "self-contained":
             command = [sys.executable, "-m", "apps.vool_api_server"]
         elif sys.platform == "win32":
             # The Windows bundle ships Start_VOOL.bat; there is no bash. A missing .bat is refused
@@ -313,9 +340,22 @@ class NativeRuntimeSupervisor:
         deadline = time.monotonic() + self.startup_timeout
         # The child can wait for human authorization without racing a shorter
         # independent timeout. Leave time for binding the API after authorization.
-        child_env = dict(self.env)
+        # Keys the window inherited go to the daemon over a pipe, never in its starting
+        # environment (any same-user program can read that on macOS). See core/secret_env.py.
+        if os.name == "nt":
+            # Windows has no inheritable-descriptor pipe (pass_fds is POSIX-only, and core.secret_env
+            # refuses the handoff there), so the runtime keeps the window's environment as in 0.7.5
+            # rather than never starting when a key is set in it. Off Windows this is Mac's handoff.
+            child_env, handoff_kwargs = dict(self.env), {}
+        else:
+            try:
+                child_env, handoff_kwargs = handoff_spawn_kwargs(self.env)
+            except SecretHandoffError as exc:
+                self._close_log()
+                raise NativeRuntimeError(f"runtime not started: {exc}") from exc
         child_env["VOOL_NATIVE_AUTHORIZATION_DEADLINE"] = str(deadline - min(5.0, self.startup_timeout / 10))
         kwargs: dict[str, Any] = {
+            **handoff_kwargs,
             "cwd": str(self.project_root),
             "env": child_env,
             "stdin": subprocess.DEVNULL,
@@ -345,6 +385,8 @@ class NativeRuntimeSupervisor:
             self._close_job()
             self._close_log()
             raise NativeRuntimeError(f"runtime spawn failed: {type(exc).__name__}: {exc}") from exc
+        finally:
+            close_handoff(handoff_kwargs)
         if self._job is not None:
             try:
                 self._job.assign(self.process.pid)
@@ -374,6 +416,32 @@ class NativeRuntimeSupervisor:
         self.shutdown()
         raise NativeRuntimeError(f"runtime readiness timed out after {self.startup_timeout:.1f}s")
 
+    def profile_runtime_identity(self) -> dict[str, Any] | None:
+        """The identity of the VOOL runtime now answering for THIS profile, whatever its version, or
+        None. Used while VOOL's own updater restarts the runtime on a new version (the Linux package
+        window waits for it); never a reason to stop or replace anything."""
+        payload = self._health()
+        if not self._recognized_vool(payload):
+            return None
+        identity = self._identity(payload)
+        if identity.get("runtime_home_id") != self.runtime_home_id:
+            return None
+        return identity
+
+    def adopt(self, pid: int) -> None:
+        """Take over the joined runtime ``pid`` for this window's lifetime (Linux update handoff).
+
+        Only a runtime this host has joined, and only the exact process serving it. From then on the
+        watchdog treats it as its own: the process must stay alive and keep serving this identity,
+        and a slow health answer is tolerated for the same grace as an owned child's. Stopping it is
+        the host's job (it uses the updater's own verified stop); shutdown() still stops only what
+        this supervisor spawned."""
+        if not self.attached_existing or self.process is not None:
+            raise NativeRuntimeError("only a joined runtime can be taken over")
+        if self.ready_identity.get("pid") != int(pid) or int(pid) <= 1:
+            raise NativeRuntimeError("the runtime to take over is not the one serving")
+        self.adopted_pid = int(pid)
+
     def assert_alive(self) -> None:
         """Raise when an owned child has died, the serving identity changed, or health stays gone.
 
@@ -391,22 +459,28 @@ class NativeRuntimeSupervisor:
         vouched = self.process is None and self.vouching_pid is not None
         if vouched and not pid_alive(self.vouching_pid):
             raise NativeRuntimeError(f"supervised runtime process exited (pid={self.vouching_pid})")
+        adopted = self.process is None and self.adopted_pid is not None
+        if adopted and not _pid_running(self.adopted_pid):
+            raise NativeRuntimeError(f"taken-over runtime exited (pid {self.adopted_pid})")
         payload = self._health()
         if payload is None:
             now = self._monotonic()
             if self._unhealthy_since is None:
                 self._unhealthy_since = now
-            if (self.process is None and not vouched) or now - self._unhealthy_since >= self.unhealthy_grace:
+            if (self.process is None and not vouched and not adopted) or now - self._unhealthy_since >= self.unhealthy_grace:
                 raise NativeRuntimeError("runtime health endpoint is unavailable")
             return
         self._unhealthy_since = None
         if self.process is not None:
-            same_runtime = self._owned_identity_matches(payload)
+            matches = self._owned_identity_matches(payload)
         else:
-            same_runtime = self._identity_matches(payload) and (
-                not vouched or self._identity(payload).get("pid") == self.vouching_pid
+            pid = self._identity(payload).get("pid")
+            matches = (
+                self._identity_matches(payload)
+                and (not vouched or pid == self.vouching_pid)
+                and (not adopted or pid == self.adopted_pid)
             )
-        if not same_runtime:
+        if not matches:
             raise NativeRuntimeError("runtime identity changed while the native app was open")
 
     def _close_log(self) -> None:

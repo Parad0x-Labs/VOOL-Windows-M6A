@@ -112,6 +112,7 @@ class InterruptedSubtaskReconciliationTests(unittest.TestCase):
         self.assertIn("Gold", explanation)  # successful sibling retained, per the existing renderer
         self.assertIn("retried", explanation.lower())
 
+    @pytest.mark.usefixtures("enable_web")
     def test_retry_reruns_the_interrupted_subtask_instead_of_carrying_it_forward(self) -> None:
         from core.agent_runtime.attempt_retry import execute_attempt_retry
         from core.runtime_continuity import update_runtime_attempt

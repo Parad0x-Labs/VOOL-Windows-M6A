@@ -90,7 +90,7 @@ def _say(
 
 
 def _pick_local_only_lane(talk: Any, monkeypatch) -> None:
-    """Send the picker's Local Only lane with the turn, as the page does when it is chosen."""
+    """Send the picker's Offline lane (0.7's Local Only lane) with the turn, as the page does when it is chosen."""
     import json as _json
 
     from core import auto_local_only_mode
@@ -101,7 +101,9 @@ def _pick_local_only_lane(talk: Any, monkeypatch) -> None:
     def with_lane(app, *, method, path, headers, body=b"", **kwargs):
         if path == "/api/chat" and body:
             payload = _json.loads(body.decode("utf-8"))
-            payload["model"] = auto_local_only_mode.SELECTOR_VALUE
+            # Mac 0.8 split the picker's Local Only lane: "Computer + web" (SELECTOR_VALUE) keeps web lookups
+            # under their own switch, and "Offline" is the lane that keeps every public page closed.
+            payload["model"] = auto_local_only_mode.OFFLINE_SELECTOR_VALUE
             body = _json.dumps(payload).encode("utf-8")
         return real(app, method=method, path=path, headers=headers, body=body, **kwargs)
 
@@ -172,7 +174,8 @@ def test_on_windows_with_local_only_off_web_lookups_off_keeps_its_words_served(c
 
 
 @pytest.mark.parametrize(("text", "expected"), [
-    (URL_LANE_ASK, f"I could not fetch `{URL}`: Web fetch is disabled by runtime web policy."),
+    # Mac 0.8.0's words for the machine-wide setting (core.remote_fetch_policy.MACHINE_OFFLINE_LOOKUP_TEXT).
+    (URL_LANE_ASK, "I couldn't open example.com: VOOL is set to keep everything on this computer, so I can't look this up online."),
     (BACKSTOP_ASK, honesty._UNFETCHED_URL_RESPONSE),
     (STEVE_C8, INVENTED),
 ], ids=["url-lane", "backstop", "steve-c8"])

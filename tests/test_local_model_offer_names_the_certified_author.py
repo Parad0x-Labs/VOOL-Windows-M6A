@@ -55,7 +55,7 @@ def test_a_cpu_only_pc_with_ten_gb_or_more_is_offered_the_bundle_author_first(ma
 def test_the_bucket_models_are_still_offered_after_it(machine) -> None:
     machine(ram_gb=15.7, selected_model="qwen3:8b")
     names, _free = local_model_pull._plan()
-    assert names == ("qwen3:8b", "qwen3:0.6b", "qwen3:4b", "gemma3:4b")
+    assert names == ("qwen3:8b", "qwen3:0.6b", "qwen3.5:4b", "qwen3.5:9b")  # Mac 0.8 bucket plan
 
 
 def test_below_the_documented_floor_the_bundle_author_is_not_offered(machine) -> None:
@@ -67,13 +67,13 @@ def test_below_the_documented_floor_the_bundle_author_is_not_offered(machine) ->
 def test_a_bundle_model_without_a_documented_floor_is_not_added(machine) -> None:
     machine(ram_gb=15.7, selected_model="qwen2.5:7b")
     names, _free = local_model_pull._plan()
-    assert names == ("qwen3:0.6b", "qwen3:4b", "gemma3:4b")
+    assert names == ("qwen3:0.6b", "qwen3.5:4b", "qwen3.5:9b")  # Mac 0.8 bucket plan
 
 
 def test_without_a_bundle_manifest_the_offer_is_the_bucket_plan(machine) -> None:
     machine(ram_gb=15.7, selected_model=None)
     names, _free = local_model_pull._plan()
-    assert names == ("qwen3:0.6b", "qwen3:4b", "gemma3:4b")
+    assert names == ("qwen3:0.6b", "qwen3.5:4b", "qwen3.5:9b")  # Mac 0.8 bucket plan
 
 
 def test_the_offered_author_can_be_started_by_a_click(machine, monkeypatch) -> None:

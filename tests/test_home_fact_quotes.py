@@ -26,7 +26,10 @@ def _hints(locale: str) -> list[dict]:
 const messages = {json.dumps(messages, ensure_ascii=False)};
 globalThis.VOOLT = (key) => Object.prototype.hasOwnProperty.call(messages, key) ? messages[key] : key;
 const esc = (s) => String(s);
-const logEl = {{ innerHTML: '' }};
+// Mac 0.8.0 grew the new-chat screen: showEmpty keeps the Today box's last read (logEl.querySelector) and the slice
+// now registers a top-level focus listener on window. Neither exists in node; the box starts empty.
+const logEl = {{ innerHTML: '', querySelector() {{ return null; }} }};
+globalThis.window = {{ addEventListener() {{}} }};
 """ + code + """
 const results = [];
 for (let i = 0; i < 20; i++) {

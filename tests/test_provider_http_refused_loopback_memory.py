@@ -86,9 +86,9 @@ def test_get_does_not_start_a_transfer_for_a_refused_loopback_endpoint(
     started: list[str] = []
     real = provider_http._Transfer
 
-    def counting(method: str, url: str, options: dict) -> object:
+    def counting(method: str, url: str, options: dict, cancel_check: object = None) -> object:
         started.append(url)
-        return real(method, url, options)
+        return real(method, url, options, cancel_check)
 
     monkeypatch.setattr(provider_http, "_Transfer", counting)
     url = f"http://127.0.0.1:{_closed_loopback_port()}/api/version"
@@ -109,9 +109,9 @@ def test_the_two_entry_points_share_one_memory(
     started: list[str] = []
     real = provider_http._Transfer
 
-    def counting(method: str, url: str, options: dict) -> object:
+    def counting(method: str, url: str, options: dict, cancel_check: object = None) -> object:
         started.append(url)
-        return real(method, url, options)
+        return real(method, url, options, cancel_check)
 
     monkeypatch.setattr(provider_http, "_Transfer", counting)
     port = _closed_loopback_port()
@@ -192,9 +192,9 @@ def test_a_post_after_a_refusal_still_dials(clock: list[float], dials: list[str]
     started: list[str] = []
     real = provider_http._Transfer
 
-    def counting(method: str, url: str, options: dict) -> object:
+    def counting(method: str, url: str, options: dict, cancel_check: object = None) -> object:
         started.append(method)
-        return real(method, url, options)
+        return real(method, url, options, cancel_check)
 
     monkeypatch.setattr(provider_http, "_Transfer", counting)
     port = _closed_loopback_port()
