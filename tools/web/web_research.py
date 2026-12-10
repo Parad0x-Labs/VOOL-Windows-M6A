@@ -22,12 +22,12 @@ from core.market_intent import MARKET_TERMS, market_quote_intent_present
 from core.remote_fetch_policy import (
     WEB_LOOKUPS_OFF_DENIAL,
     local_only_active,
+    local_only_web_block_reason,
     remote_fetch_forbidden,
     remote_turn_active,
 )
 from core.remote_fetch_policy import (
     RemoteFetchRefusedError as _RemoteFetchRefusedError,
-    local_only_web_block_reason,
 )
 from core.remote_fetch_policy import (
     open_remote as _open_remote_door,
