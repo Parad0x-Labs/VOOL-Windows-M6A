@@ -10,7 +10,7 @@ import json
 import os
 import re
 import stat
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from core.chat_import.model import ImportedChat
@@ -299,6 +299,8 @@ def _read(root: Path, relative: str, limit: int = MAX_FILE) -> bytes | None:
     parts = Path(relative).parts
     if not parts or any(part in {"", ".", ".."} for part in parts) or Path(relative).is_absolute():
         raise ValueError("unsafe context path")
+    if os.name == "nt":
+        return _read_windows(Path(root), parts, limit)
     descriptors = []
     try:
         directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
@@ -325,6 +327,57 @@ def _read(root: Path, relative: str, limit: int = MAX_FILE) -> bytes | None:
     finally:
         for descriptor in reversed(descriptors):
             os.close(descriptor)
+
+
+_REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: symlinks, junctions, mount points
+
+
+def _read_windows(root: Path, parts: tuple[str, ...], limit: int) -> bytes | None:
+    """Windows has no O_DIRECTORY, O_NOFOLLOW or dir_fd. Every component is checked with lstat instead
+    (a symlink, junction or other reparse point is refused, as O_NOFOLLOW refuses one off Windows),
+    and the file that is opened must be the very file that was checked (same volume and file id), so
+    a swap between the check and the open is refused too. A refusal is an OSError, as off Windows."""
+    def placed(path: Path) -> os.stat_result:
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & _REPARSE_POINT:
+            raise OSError(f"linked context path refused: {path.name}")
+        return info
+
+    # A part with a drive, a root or a colon would replace the root ("\Users\...", "C:x") or name an
+    # alternate data stream ("notes.md:hidden"): never a plain name under the reviewed folder.
+    if any(PureWindowsPath(part).anchor or ":" in part for part in parts):
+        raise ValueError("unsafe context path")
+    try:
+        current = root
+        if not stat.S_ISDIR(placed(current).st_mode):
+            raise OSError("context root is not a folder")
+        for part in parts[:-1]:
+            current = current / part
+            if not stat.S_ISDIR(placed(current).st_mode):
+                raise OSError("context path is not a folder")
+        current = current / parts[-1]
+        checked = placed(current)
+        if not stat.S_ISREG(checked.st_mode) or checked.st_size > limit:
+            raise ValueError("context file limit")
+        descriptor = os.open(current, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    except FileNotFoundError:
+        return None
+    try:
+        info = os.fstat(descriptor)
+        if (info.st_dev, info.st_ino) != (checked.st_dev, checked.st_ino) or not stat.S_ISREG(info.st_mode):
+            raise OSError("context file changed while it was read")
+        if info.st_size > limit:
+            raise ValueError("context file limit")
+        chunks = []
+        total = 0
+        while chunk := os.read(descriptor, min(65536, limit + 1 - total)):
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > limit:
+                raise ValueError("context file limit")
+        return b"".join(chunks)
+    finally:
+        os.close(descriptor)
 
 
 def clean_text(value: Any) -> str:
