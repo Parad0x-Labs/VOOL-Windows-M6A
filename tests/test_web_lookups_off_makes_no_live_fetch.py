@@ -92,7 +92,7 @@ def test_each_fetch_function_refuses_on_its_own(monkeypatch, sockets, switch) ->
     )
     for call in calls:
         # The web lanes raise the door's own denial (`web_lookups_off`, Mac 0.8.0); sea temperature says it in words.
-        with pytest.raises(RemoteFetchRefusedError, match="Web lookups is off|web_lookups_off"):
+        with pytest.raises(RemoteFetchRefusedError, match=r"Web lookups is off|web_lookups_off"):
             call()
     assert sockets == []
 
