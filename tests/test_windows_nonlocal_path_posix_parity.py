@@ -252,10 +252,17 @@ def test_off_windows_every_surface_answers_as_on_base(
     assert (chat.get("message") or {}).get("content"), chat
     assert (chat.get("vool_response_commit") or {}).get("status") == "answer_present", chat
     assert turns == ["hello from a posix share"], "the chat turn did not run"
+    # Mac 0.8.0's chat turn also looks the workspace up through its permission policy, workspace tools, runtime
+    # paths, state protection and the runtime tool executor.
     assert chat_lookups == {
         "core/standing_instructions.py",
         "core/agent_runtime/write_root_honesty.py",
         "core/agent_runtime/fast_paths_machine.py",
+        "core/mode_permission_policy.py",
+        "core/execution/workspace_tools.py",
+        "core/runtime_paths.py",
+        "core/runtime_state_protection.py",
+        "core/runtime_execution_tools.py",
     }
     # /api/projects: the base's own existence check answers, after looking the folder up.
     # Mac 0.7.2 names the resolved folder and asks to check the spelling (core/project_store.py).

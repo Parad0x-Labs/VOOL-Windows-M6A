@@ -1,4 +1,7 @@
-"""The Windows edition's default local model is qwen3:8b, the model VOOL certifies as an author.
+"""The Windows edition's default local model is qwen3.5:4b, Mac 0.8's base tier and last-resort default.
+
+Windows 0.8 follows Mac's qwen3.5 tiers (Jesse, 9 Dec): Mac 0.8's installer falls back to
+LAST_RESORT_LOCAL_MODEL=qwen3.5:4b (core.install_recommendations), so the Windows fixed fallbacks do too.
 
 qwen2.5:7b fails the local-model certification (degraded, docs/APPLE_CAPABILITY_MATRIX.md; on a
 clean Windows VM the result_continuation stage reported missing_tool_calls), so a Windows install that defaulted to it launched but refused
@@ -14,7 +17,7 @@ import re
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-CERTIFIED_AUTHOR = "qwen3:8b"
+CERTIFIED_AUTHOR = "qwen3.5:4b"
 
 
 def _read(relative: str) -> str:
@@ -43,6 +46,9 @@ def test_windows_launchers_fall_back_to_the_certified_author() -> None:
 
 
 def test_windows_fallback_matches_the_posix_installer_fallback() -> None:
+    from core.install_recommendations import LAST_RESORT_LOCAL_MODEL
+
     script = _read("installer/install_vool.sh")
-    assert f'") 2>/dev/null || echo "{CERTIFIED_AUTHOR}"' in script
-    assert f"PRIMARY_LOCAL_MODEL={CERTIFIED_AUTHOR}" in script
+    assert f'LAST_RESORT_LOCAL_MODEL="{CERTIFIED_AUTHOR}"' in script
+    assert '") 2>/dev/null || echo "${LAST_RESORT_LOCAL_MODEL}"' in script
+    assert LAST_RESORT_LOCAL_MODEL == CERTIFIED_AUTHOR

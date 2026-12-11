@@ -107,6 +107,8 @@ def windows(monkeypatch):
     monkeypatch.setattr(windows_write_gate, "_IS_WINDOWS", True)
     monkeypatch.setattr(windows_path_policy, "_IS_WINDOWS", True)
     monkeypatch.setattr(reader_sandbox, "_host_is_macos", lambda: False)
+    # Mac 0.8.0 confines decoders on Linux too (bubblewrap or Landlock); a Windows host has neither.
+    monkeypatch.setattr(reader_sandbox, "_linux_backend", lambda: "")
     monkeypatch.setattr(windows_write_gate, "flagged_roots", lambda environ=None: ["c:\\users\\me\\scratch"])
     monkeypatch.setattr(windows_confinement, "launcher_path", lambda project_root: FAKE_LAUNCHER)
     monkeypatch.setitem(job_runner._BACKEND_USABLE, f"voolconfine:{FAKE_LAUNCHER}", True)

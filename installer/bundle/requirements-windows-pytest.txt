@@ -3,13 +3,13 @@
 # "No module named pytest". build_bundle.ps1 installs this file with --require-hashes --no-deps
 # --only-binary=:all:, so every runtime dependency of pytest is listed here by hand.
 #
-# pytest is the dev pin in pyproject.toml (pytest==9.1.1). Every version and sha256 below is the
+# pytest is the dev pin in pyproject.toml (pytest==9.2.0). Every version and sha256 below is the
 # py3-none-any wheel that uv.lock pins, checked against https://pypi.org/pypi/<name>/<ver>/json.
 # All support Python 3.12 (the bundle's embedded Python). exceptiongroup and tomli are only
 # needed below Python 3.11, so they are left out.
 # tests/test_windows_bundle_ships_pytest.py keeps this file, pyproject and uv.lock in step.
-pytest==9.1.1 \
-    --hash=sha256:37a86b45efb9a47a61a36449063e8e18d0cab3161329fc099eb21783169c4f0c
+pytest==9.2.0 \
+    --hash=sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588
 pluggy==1.6.0 \
     --hash=sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746
 iniconfig==2.3.0 \

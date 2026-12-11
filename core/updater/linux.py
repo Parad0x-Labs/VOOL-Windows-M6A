@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from core.updater.macos import MacProcessHelper
+from core.updater.macos import MacProcessHelper, _process_command
 from core.updater.platforms import BundleVerification, SwapOutcome
 from installer.self_update import backup_and_swap, compute_preserve_names, looks_like_vool_release, rollback_swap
 
@@ -30,6 +30,10 @@ class LinuxSourceInstaller:
         if not (staged_bundle / "installer" / "install_vool.sh").is_file():
             return BundleVerification(False, detail="payload has no Linux installer")
         return BundleVerification(True, detail="publisher-verified source payload")
+
+    def planned_prior(self, target_app: Path, *, txid: str) -> Path:
+        """Where atomic_swap will keep the replaced code for this transaction."""
+        return Path(target_app) / "update_backups" / f"signed-{txid}"
 
     def atomic_swap(self, staged_bundle: Path, target_app: Path, *, txid: str) -> SwapOutcome:
         target = Path(target_app)
@@ -88,6 +92,7 @@ class LinuxProcessHelper(MacProcessHelper):
 
     def relaunch(self, app_path: Path) -> bool:
         self.lock_path.unlink(missing_ok=True)
+        self._launch_process = None  # a supervisor or systemd restart is not observed through an old handle
         if os.environ.get("VOOL_LAUNCHD_SUPERVISOR") == "1" or os.environ.get("VOOL_UPDATE_LAUNCHER_WAITING") == "1":
             return True  # the existing installer-owned supervisor resumes
         try:
@@ -161,6 +166,15 @@ class LinuxBundleInstaller:
         except Exception as exc:
             return BundleVerification(False, detail=f"payload is not a complete VOOL Linux package: {exc}")
         return BundleVerification(True, detail=f"publisher-verified Linux package {commit[:12]}")
+
+    def planned_prior(self, target_app: Path, *, txid: str) -> Path:
+        """The version that is current now: the switch keeps it, untouched, as the backup."""
+        return _current_version_dir(Path(target_app))
+
+    def swap_evident(self, target_app: Path, prior_path: Path) -> bool:
+        """The backup is the version that was current, so it exists before the switch as well:
+        the switch has run exactly when the current link names another version."""
+        return _current_version_dir(Path(target_app)) != Path(prior_path).resolve()
 
     def atomic_swap(self, staged_bundle: Path, target_app: Path, *, txid: str) -> SwapOutcome:
         root = Path(target_app)
@@ -251,9 +265,8 @@ class LinuxBundleHelper(MacProcessHelper):
             return 0
         if pid <= 1:
             return 0
-        command = subprocess.run(["ps", "-p", str(pid), "-o", "args="], capture_output=True, text=True,
-                                 timeout=5, check=False)
-        if command.returncode or "-m apps.vool_api_server" not in command.stdout:
+        command = _process_command(pid)
+        if command is None or "-m apps.vool_api_server" not in command:
             return 0
         try:
             cwd = Path(f"/proc/{pid}/cwd").resolve()

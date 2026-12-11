@@ -106,4 +106,4 @@ def test_off_windows_the_first_run_commands_keep_the_settings_entry(monkeypatch)
 
     begin = _spec(reg, "first_run.pact.begin")
     assert begin is not None
-    assert begin.description == "Start or replay the tour (Settings → Show me around)"
+    assert begin.description == "Start or replay the tour (ask: show me around)"  # Mac 0.8 wording

@@ -143,12 +143,14 @@ def _run(ranked: list[ModelProviderManifest], *, stream: str, requested_model: s
     return built, events, decision
 
 
-def test_the_autopilot_still_picks_the_small_model_for_tool_work(clean_registry) -> None:
-    """The pick itself is unchanged: it is a speed pick, and this fix does not touch it."""
+def test_the_autopilot_pick_skips_the_uncertified_model_for_tool_work(clean_registry) -> None:
+    """Mac 0.8 skips a local model that is not ready while another one is, at the pick itself
+    (core.local_inference_autopilot._without_unready_local_models, fed by
+    final_answer_authorship.unready_local_model_names), so the tiny-lane pick is the certified model."""
     small, author = _local("qwen3:4b", 4.0), _local("qwen3:8b", 8.0)
     _seed((small, "degraded"), (author, "verified"))
     _built, _events, decision = _run([small, author], stream="cert-pick")
-    assert decision.details["autopilot_plan"]["selected_model"] == "qwen3:4b"
+    assert decision.details["autopilot_plan"]["selected_model"] == "qwen3:8b"
     assert decision.details["autopilot_plan"]["lane"] == "tiny"
 
 
@@ -158,10 +160,9 @@ def test_tool_work_runs_on_the_certified_model_not_the_degraded_one(clean_regist
     built, events, decision = _run([small, author], stream="cert-prefer")
     assert built and built[0] == "qwen3:8b", built
     assert decision.details["ranked_candidates"][0] == author.provider_id
-    preferred = [e for e in events if e.get("event_type") == "model_lane_certified_preferred"]
-    assert preferred, [e.get("event_type") for e in events]
-    assert preferred[0].get("provider_id") == author.provider_id
-    assert preferred[0].get("replaced_provider_id") == small.provider_id
+    # The pick is already the certified model (Mac 0.8), so nothing is swapped and no warning is shown.
+    assert not [e for e in events if e.get("event_type") in {"model_lane_certified_preferred",
+                                                               "model_lane_uncertified_local"}]
 
 
 def test_the_ranked_order_does_not_matter(clean_registry) -> None:

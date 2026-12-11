@@ -186,7 +186,8 @@ def _ask_allow_resume(talk: _Chat, text: str) -> tuple[dict[str, Any], str]:
 
 def _assert_ran_in(folder: Path, card: dict[str, Any], resumed: str, *, intent: str, command: str) -> None:
     assert card["intent"] == intent, card
-    assert card["affected_resources"] == [str(folder)], card["affected_resources"]
+    # Since Mac 0.8.0 a card names a place under the home as "~/..." (a POSIX home only: a Windows path is unchanged).
+    assert card["affected_resources"] == [mpp._home_relative(str(folder))], card["affected_resources"]
     assert len(_Recorder.jobs) == 1, (_Recorder.jobs, resumed)
     job = _Recorder.jobs[0]
     assert os.path.samefile(job["cwd"], folder), job

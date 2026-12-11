@@ -28,6 +28,7 @@ import pytest
 from core import tool_intent_executor as executor
 from core import windows_write_gate as gate
 from core.hive_activity_tracker import HiveActivityTracker, HiveActivityTrackerConfig
+from core.mode_permission_policy import _home_relative
 
 # A file in the user's Documents folder, named the ways a model names one, in this host's separator.
 IN_DOCUMENTS = "Documents" + os.sep + "x.txt"
@@ -327,7 +328,10 @@ def test_the_approval_ask_names_the_file_a_machine_write_changes(
     execution = _execute(intent, {"path": named, "content": "x"}, {"workspace": str(workspace), "operating_mode": "manual"})
 
     assert execution.status == "pending_approval", (execution.status, execution.response_text)
-    assert execution.details["approval_request"]["affected_resources"] == [str(home.joinpath(*lands_at).resolve())]
+    # Since Mac 0.8.0 a card names a place under the home as "~/..." (mode_permission_policy._home_relative).
+    assert execution.details["approval_request"]["affected_resources"] == [
+        _home_relative(str(home.joinpath(*lands_at).resolve()))
+    ]
     assert not home.joinpath(*lands_at).exists()
 
 
@@ -341,5 +345,5 @@ def test_the_approval_ask_for_a_code_task_step_names_the_file_its_machine_write_
     execution = _execute("code.task.step", step, {"workspace": str(workspace), "operating_mode": "manual"})
 
     assert execution.status == "pending_approval", (execution.status, execution.response_text)
-    assert execution.details["approval_request"]["affected_resources"] == [str((home / IN_DOCUMENTS).resolve())]
+    assert execution.details["approval_request"]["affected_resources"] == [_home_relative(str((home / IN_DOCUMENTS).resolve()))]
     assert not (home / IN_DOCUMENTS).exists()

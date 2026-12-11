@@ -19,18 +19,20 @@ def test_readme_frontloads_install_and_honest_platform_claims() -> None:
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     early = "\n".join(readme.splitlines()[:90])
 
-    assert "# VOOL" in readme.splitlines()[0]
+    # The flag banner opens the page; the VOOL title sits right under it.
+    assert "docs/assets/vool-flag-banner.png" in "\n".join(readme.splitlines()[:3])
+    assert '<h1 align="center">VOOL</h1>' in "\n".join(readme.splitlines()[:8])
     assert "local-first personal agent" in readme
-    assert "0.7.4-beta" in early, "current beta version must be stated up front"
+    assert "0.7.7-beta" in early, "current beta version must be stated up front"
     assert "## ⚡ Install" in early or "## Install" in early
-    # v0.7.4-beta is published with app downloads: the README links each one on the
+    # v0.7.7-beta is published with app downloads: the README links each one on the
     # release, tells people to check the published checksum, and gives the first-open
     # steps for the non-notarized Mac app. Source installation stays documented.
-    release = "https://github.com/Parad0x-Labs/vool/releases/download/v0.7.4-beta/"
+    release = "https://github.com/Parad0x-Labs/vool/releases/download/v0.7.7-beta/"
     for asset in (
-        "VOOL-0.7.4-beta-macos-arm64.dmg",
-        "VOOL-0.7.4-beta-macos-x86_64.dmg",
-        "vool-0.7.4-beta-linux-x86_64.tar.gz",
+        "VOOL-0.7.7-beta-macos-arm64.dmg",
+        "VOOL-0.7.7-beta-macos-x86_64.dmg",
+        "vool-0.7.7-beta-linux-x86_64.tar.gz",
     ):
         assert release + asset in early, asset
     assert "SHA-256" in early
@@ -73,3 +75,27 @@ def test_repo_map_lists_real_directories_only() -> None:
     assert listed, "repo map must list directories"
     for name in listed:
         assert (REPO_ROOT / name).is_dir(), f"repo map lists missing directory {name}/"
+
+
+def test_public_docs_do_not_promise_live_facts_with_web_lookups_off() -> None:
+    # 0.7.7 gates every live-data lane (weather, prices, news, search) on the Web
+    # lookups switch: with it off, the outbound door refuses the fetch before any
+    # socket opens. A doc saying live facts are fetched "even with Web lookups
+    # off" promises the exact traffic the switch exists to stop, so the phrase
+    # and its synonyms stay out of the pages people read for privacy answers.
+    forbidden = (
+        "even with Web lookups off",
+        "even with web lookups off",
+        "can still fetch them from public web services",
+    )
+    pages = [
+        DOCS / "README.md",
+        DOCS / "INSTALL.md",
+        DOCS / "help" / "faq.md",
+        DOCS / "trust" / "data-handling.md",
+        DOCS / "concepts" / "local-and-cloud.md",
+    ]
+    for page in pages:
+        text = page.read_text(encoding="utf-8")
+        for phrase in forbidden:
+            assert phrase not in text, f"{page} promises live facts past the Web lookups switch: {phrase}"

@@ -435,33 +435,44 @@ def test_served_a_stuck_take_back_is_finished_at_restart_and_its_words_stay_from
 
 def test_served_broad_sounding_take_backs_forget_only_their_own_words_in_their_own_chat(tmp_path) -> None:
     """The words go back through the forget command, so a needle like "everything" or "my name" must stay one
-    target in one chat: no forget-all, no attribute-wide erasure, nothing in another chat."""
+    target in one chat: no forget-all, no attribute-wide erasure, nothing in another chat.
+
+    0.8: Mac 0.8 keeps one copy of the same words across chats ("I already had that in memory") and a new value under
+    the same key replaces the old one, so each chat saves its own fact under its own key; it answers a saved name with "Got it, <name>."; and the forget list keeps a keyed fingerprint of
+    the words (core.memory.forget_marks), never the words."""
+    from core.memory.forget_marks import forget_mark
     from core.vool_memory import _normalize_forget_token
     from tests.test_user_rules_served_workflow import _certify
 
     profile, folder, provider, seed, ServedDaemon = _served(tmp_path)
     needles = {"everything": "openclaw:" + "c3" * 10, "all memories": "openclaw:" + "d4" * 10,
                "my name": "openclaw:" + "e5" * 10}
+    lockers = {"everything": ("my locker is", "QUILL-9"), "all memories": ("my bike is called", "MAPLE-4"),
+               "my name": ("my desk is", "COBALT-7")}
     with provider:
         seed()
         with ServedDaemon(profile, env_extra={"VOOL_MODEL_LOAD_FLOOR_GB": "0"}) as daemon:
             assert _certify(daemon).get("state") == "verified"
             assert "Locked in" in _say(daemon, provider, folder, "Remember that my boat is called Juniper.", OTHER)[0]
-            assert "Saved to your profile" in _say(daemon, provider, folder, "Remember that my name is Rowan Vale.", OTHER)[0]
+            assert "Rowan Vale" in _say(daemon, provider, folder, "Remember that my name is Rowan Vale.", OTHER)[0]
             for needle, chat in needles.items():
-                assert "Locked in" in _say(daemon, provider, folder, "Remember that my locker is QUILL-9.", chat)[0]
+                saying, value = lockers[needle]
+                assert "Locked in" in _say(daemon, provider, folder, f"Remember that {saying} {value}.", chat)[0]
                 _say(daemon, provider, folder, f"forget the rule about {needle}", chat)
             operations = list(_ledger(profile).values())
             assert not [row for row in operations if row["status"] == "pending"], operations
             forgets = [(row["chat"], row["token"]) for row in operations if row.get("kind", "forget") == "forget"]
             # One forget per take-back, of exactly its own words, in exactly its own chat.
-            assert sorted(forgets) == sorted((chat, _normalize_forget_token(needle)) for needle, chat in needles.items())
+            assert sorted(forgets) == sorted(
+                (chat, forget_mark(_normalize_forget_token(needle), profile)) for needle, chat in needles.items()
+            )
             _, facts = _memory_list(daemon)
             assert any("Juniper" in fact for fact in facts), facts
             # The profile name (an attribute) is still known in another chat.
             assert "Rowan Vale" in _say(daemon, provider, folder, "What is my name?", OTHER)[0] + \
                 _say(daemon, provider, folder, "What is my name?", OTHER)[1]
-            assert sum("QUILL-9" in fact for fact in facts) == len(needles), facts
+            for _, value in lockers.values():
+                assert sum(value in fact for fact in facts) == 1, (value, facts)
 
 
 @pytest.mark.parametrize("text", ["forget the rule about cupcake and forget everything",

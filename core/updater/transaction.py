@@ -48,10 +48,12 @@ from core.updater.migrations import (
     MigrationCatalog,
     MigrationReason,
     MigrationResult,
+    read_recorded_schema,
     restore_tree,
     run_migrations,
     snapshot_tree,
 )
+from core.updater.relaunch_health import STOP_BOUND_SECONDS, await_relaunch_health
 from core.updater.snapshot import restore_runtime, snapshot_runtime
 from core.updater.state import HighWaterStore, UpdaterPaths
 from core.updater.status import StatusStore, UpdateFault, UpdatePhase
@@ -84,9 +86,64 @@ class Step(Enum):
     FINALIZED = "finalized"
     ROLLED_BACK = "rolled_back"
     ABORTED = "aborted"
+    #: Not terminal. Journaled just before a rollback puts the previous app back. On macOS that
+    #: restore renames the backup into the app's place, so once it has run the backup is gone:
+    #: this line, with the app present, is what tells a later attempt that the restore is done.
+    RESTORING_PRIOR = "restoring_prior"
 
 
 _TERMINAL = (Step.FINALIZED, Step.ROLLED_BACK, Step.ABORTED)
+
+
+def _process_start(pid: int) -> str:
+    """When this process started, as ps prints it: recorded beside a pid so a reused number is
+    never taken for the process that wrote it."""
+    import subprocess
+
+    try:
+        completed = subprocess.run(["ps", "-p", str(int(pid)), "-o", "lstart="], capture_output=True, text=True,
+                                   timeout=5, check=False, env=dict(os.environ, LC_ALL="C"))
+    except Exception:
+        return ""
+    return completed.stdout.strip() if completed.returncode == 0 else ""
+
+
+def _owner_alive(created: dict) -> bool:
+    """True only while another process that started this transaction still runs. This process
+    never counts: the process that runs recovery cannot also be the one still doing the update.
+    Nor does one that has exited while its parent has not collected it yet (a zombie): the kernel
+    still lists that pid, but it runs nothing."""
+    pid = int(created.get("owner_pid") or 0)
+    if pid <= 1 or pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass  # it exists; this process just may not signal it
+    except OSError:
+        return False
+    else:
+        from core.updater.macos import _pid_has_exited
+
+        if _pid_has_exited(pid):
+            return False
+    recorded, current = str(created.get("owner_start") or ""), _process_start(pid)
+    return not (recorded and current and recorded != current)  # a different start = a reused pid
+
+
+def _foreign_worker_alive(data_dir: Path) -> bool:
+    """The detached updater of this profile is running, and it is not this process."""
+    from core.updater.state import _read_json
+    from core.updater.worker import worker_alive
+
+    lease = _read_json(UpdaterPaths.for_data_dir(data_dir).root / "worker.json")
+    if isinstance(lease, dict) and int(lease.get("pid") or 0) == os.getpid():
+        return False
+    return worker_alive(data_dir)
+
+
 class ExternalHelper(Protocol):
     """The out-of-process shutdown/relaunch contract (the updater must not depend on
     the app being alive, and the app cannot restart itself after exiting)."""
@@ -324,34 +381,37 @@ class UpdateFlow:
         # shutdown_app() IS the swap vehicle and must never run here.
         try:
             if getattr(self.helper, "performs_swap", False):
+                # The swap script may still be waiting for a slow app to close: stopped first, so it
+                # cannot see the app gone and swap the new version in under this rollback.
+                stop_script = getattr(self.helper, "stop_swap_script", None)
+                if callable(stop_script) and not stop_script(timeout=10.0):
+                    raise RuntimeError("the update helper could not be stopped for rollback")
                 stop = getattr(self.helper, "stop_running_app", None)
                 if not callable(stop) or stop(timeout=10.0) is False:
-                    raise RuntimeError("the new app could not be stopped for rollback")
+                    raise RuntimeError("the app could not be stopped for rollback")
             else:
                 self.helper.shutdown_app()
-                if not self.helper.wait_until_stopped(timeout=30.0):
+                if not self.helper.wait_until_stopped(timeout=STOP_BOUND_SECONDS):
                     raise RuntimeError("the new app did not stop for rollback")
-            if self._journal.has(Step.SWAPPED) or (prior is not None and prior.exists()):
-                if prior is None or not prior.exists() or self.installer is None:
-                    raise RuntimeError("the previous app backup is unavailable")
-                outcome = self.installer.restore_prior(self.app_path, prior, txid=self._txid)
-                if not outcome.ok:
-                    raise RuntimeError(f"restore_prior failed: {outcome.detail}")
-                # Mac restoration consumes its prior rename. Keep a new copy until
-                # the previous app has actually relaunched, so retry is possible.
-                if not prior.exists():
-                    shutil.copytree(self.app_path, prior, symlinks=True)
+            if (self._journal.has(Step.SWAPPED) or self._journal.has(Step.RESTORING_PRIOR)
+                    or (prior is not None and prior.exists())):
+                _put_prior_back(self._journal, self.installer, self.app_path, prior, self._txid)
             if self._journal.has(Step.SNAPSHOT_COMPLETE):
                 snapshot_dir = self.paths.transaction_dir(self._txid) / "config-snapshot"
-                destinations = [self.data_dir / rel for rel in self.snapshot_relpaths]
-                restore_tree(snapshot_dir, destinations)
+                relpaths = _snapshot_relpaths(self._journal, self.snapshot_relpaths)
+                restore_tree(snapshot_dir, [self.data_dir / rel for rel in relpaths], relative_paths=relpaths)
                 runtime_snapshot = self.paths.transaction_dir(self._txid) / "runtime-snapshot"
                 if runtime_snapshot.exists():
                     restore_runtime(self.data_dir, runtime_snapshot)
             if not self.helper.relaunch(self.app_path):
                 raise RuntimeError("the previous app could not be relaunched")
             previous_identity = str(self._journal.payload_of(Step.DECIDED).get("previous_identity") or previous_version)
-            previous_health = self.health_probe(timeout=self.health_timeout, expected_version=previous_identity or None)
+            previous_health = await_relaunch_health(
+                self.health_probe,
+                self.helper,
+                health_timeout=self.health_timeout,
+                expected_version=previous_identity or None,
+            )
             if not previous_health.ok:
                 raise RuntimeError("the previous app was restored but did not become healthy")
         except Exception as exc:
@@ -386,7 +446,7 @@ class UpdateFlow:
             Step.ROLLED_BACK,
             detail=detail,
             txid=self._txid,
-            prior_path=prior if prior.exists() else None,
+            prior_path=prior if prior is not None and prior.exists() else None,
             receipt_path=receipt,
         )
 
@@ -493,7 +553,9 @@ class UpdateFlow:
     ) -> FlowResult:
         journal = self._journal
         assert journal is not None
-        self._step(Step.CREATED, {"target_version": manifest.version, "channel": manifest.channel})
+        # The owner lets recovery in another process leave an update that is still running alone.
+        self._step(Step.CREATED, {"target_version": manifest.version, "channel": manifest.channel,
+                                  "owner_pid": os.getpid(), "owner_start": _process_start(os.getpid())})
         if (paused := self._maybe_pause(Step.CREATED)) is not None:
             return paused
 
@@ -584,7 +646,10 @@ class UpdateFlow:
             try:
                 metadata = json.loads((bundle_dir / "Contents/Resources/BUILD_MANIFEST.json").read_text())
                 expected_arch = "arm64" if self.platform == "macos-arm64" else "x86_64"
-                if metadata.get("arch") != expected_arch or metadata.get("version") != manifest.version + "-beta":
+                # A payload may carry the plain release version or the -beta form (releases
+                # are migrating off -beta); exactly these two, nothing looser.
+                expected_versions = (manifest.version, manifest.version + "-beta")
+                if metadata.get("arch") != expected_arch or metadata.get("version") not in expected_versions:
                     raise ValueError("the Mac payload's architecture/version does not match this signed offer")
                 if manifest.build_commit and metadata.get("exact_sha") != manifest.build_commit:
                     raise ValueError("the Mac payload does not match the signed build commit")
@@ -603,7 +668,8 @@ class UpdateFlow:
             try:
                 version = (bundle_dir / "VERSION").read_text(encoding="utf-8").strip()
                 commit = (bundle_dir / "SOURCE_COMMIT").read_text(encoding="utf-8").strip()
-                if version != manifest.version + "-beta":
+                # Plain release version or the -beta form, exactly (mirrors the Mac check).
+                if version not in (manifest.version, manifest.version + "-beta"):
                     raise ValueError(f"the package is {version or 'unversioned'}, the signed offer is {manifest.version}")
                 if manifest.build_commit and commit != manifest.build_commit:
                     raise ValueError("the package does not match the signed build commit")
@@ -653,9 +719,10 @@ class UpdateFlow:
         snapshot_dir = self.paths.transaction_dir(self._txid) / "config-snapshot"
         sources = [self.data_dir / rel for rel in self.snapshot_relpaths]
         if not self._journal.has(Step.SNAPSHOT_COMPLETE):
-            snapshot_tree(sources, snapshot_dir)
+            snapshot_tree(sources, snapshot_dir, relative_paths=self.snapshot_relpaths)
             snapshot_runtime(self.data_dir, self.paths.transaction_dir(self._txid) / "runtime-snapshot")
-            self._step(Step.SNAPSHOT_COMPLETE)
+            # Recovery restores exactly this set, keyed the same way.
+            self._step(Step.SNAPSHOT_COMPLETE, {"relpaths": list(self.snapshot_relpaths)})
         if (paused := self._maybe_pause(Step.SNAPSHOT_COMPLETE)) is not None:
             return paused
 
@@ -684,14 +751,18 @@ class UpdateFlow:
             except Exception as exc:
                 return self._fail_and_rollback(f"helper could not stop the app: {exc}", fault=UpdateFault.INSTALL_FAILED)
             self._step(Step.HELPER_SHUTDOWN, {"delegated": True})
-            if not self.helper.wait_until_stopped(timeout=30.0):
+            if not self.helper.wait_until_stopped(timeout=STOP_BOUND_SECONDS):
                 return self._fail_and_rollback("the app did not stop in time", fault=UpdateFault.INSTALL_FAILED)
             self._step(Step.APP_STOPPED, {"delegated": True})
-            # The script does the swap; journal the deterministic prior location so
-            # rollback and startup recovery agree with it byte-for-byte.
-            self._step(Step.SWAPPED, {"delegated": True, "prior_path": str(expected_prior)})
             self._publish(UpdatePhase.RESTARTING, version=manifest.version)
             outcome, detail = self.helper.wait_for_result(timeout=max(self.health_timeout, 60.0))
+            # SWAPPED is journaled only once the script's own rename put the previous app aside
+            # (the deterministic prior location, so rollback and startup recovery agree with it).
+            # A refused swap (a locked app, a permission error) moved nothing: the rollback then
+            # puts the data back and starts the old app again, instead of hunting a backup that
+            # never existed and leaving the app stopped.
+            if outcome or expected_prior.exists():
+                self._step(Step.SWAPPED, {"delegated": True, "prior_path": str(expected_prior)})
             if not outcome:
                 return self._fail_and_rollback(
                     f"the external updater could not finish the swap: {detail}", fault=UpdateFault.INSTALL_FAILED
@@ -704,16 +775,16 @@ class UpdateFlow:
             except Exception as exc:
                 return self._abort(f"helper could not stop the app: {exc}", fault=UpdateFault.INSTALL_FAILED)
             self._step(Step.HELPER_SHUTDOWN)
-            if not self.helper.wait_until_stopped(timeout=30.0):
+            if not self.helper.wait_until_stopped(timeout=STOP_BOUND_SECONDS):
                 return self._abort("the app did not stop in time; nothing was changed", fault=UpdateFault.INSTALL_FAILED)
             self._step(Step.APP_STOPPED)
 
-            # 9) Atomic swap (prior kept). An installer that names its prior location
-            # (Windows swaps entry by entry) journals it first, so a crash in the middle
-            # of the swap is recovered from that backup instead of read as "not started".
-            planned_prior = getattr(self.installer, "prior_path", None)
-            if callable(planned_prior):
-                self._step(Step.SWAP_PLANNED, {"prior_path": str(planned_prior(self.app_path, self._txid))})
+            # 9) Atomic swap (prior kept). The backup's place is journaled first, as on the
+            # delegated path: a crash between the swap and its SWAPPED line is then still
+            # recognized at startup, instead of being cleaned up as "never touched".
+            planned_prior = _planned_prior(self.installer, self.app_path, self._txid)
+            if planned_prior is not None:
+                self._step(Step.SWAP_PLANNED, {"prior_path": str(planned_prior)})
             swap = self.installer.atomic_swap(bundle_dir, self.app_path, txid=self._txid)
             if not swap.ok:
                 if swap.prior_path is not None and swap.prior_path.exists():
@@ -733,8 +804,16 @@ class UpdateFlow:
                 )
             self._step(Step.RESTARTED)
 
-        health = self.health_probe(
-            timeout=self.health_timeout, expected_version=manifest.expected_health_identity
+        # The health verdict for the version this flow just relaunched waits for the
+        # relaunched process to be observed (relaunch_health.py): a slow machine must
+        # not roll back a good update before the new version got to run. A helper
+        # whose launch is not observable (the external script's relaunch, a test
+        # helper) keeps the plain bounded probe.
+        health = await_relaunch_health(
+            self.health_probe,
+            self.helper,
+            health_timeout=self.health_timeout,
+            expected_version=manifest.expected_health_identity,
         )
         if not health.ok:
             return self._fail_and_rollback(
@@ -793,6 +872,101 @@ class UpdateFlow:
 
 
 
+def _planned_prior(installer, app_path: Path, txid: str) -> Path | None:
+    """Where this installer will keep the previous version for this transaction, if it says."""
+    planned = getattr(installer, "planned_prior", None)
+    if not callable(planned):
+        # Windows: the installer swaps entry by entry and names its backup prior_path(app, txid); it
+        # is journaled before the swap so a crash in the middle is recovered from that backup.
+        windows_prior = getattr(installer, "prior_path", None)
+        return windows_prior(app_path, txid) if callable(windows_prior) else None
+    try:
+        return planned(app_path, txid=txid)
+    except Exception:
+        return None
+
+
+def _swap_evident(installer, app_path: Path, prior: Path | None) -> bool:
+    """Whether the files show that the swap ran. Where the swap itself makes the backup (a Mac app
+    moved aside, a source tree copied away), the backup existing is the evidence. The Linux package
+    keeps the version that is current as its backup, so that folder exists before the switch too:
+    that installer answers from its current link instead. When it cannot tell, the swap counts as
+    done and the health check of the new version decides, as after any swap."""
+    if prior is None:
+        return False
+    evident = getattr(installer, "swap_evident", None)
+    if not callable(evident):
+        return prior.exists()
+    try:
+        return bool(evident(app_path, prior))
+    except Exception:
+        return True
+
+
+def _snapshot_relpaths(journal: UpdateJournal, default: tuple[str, ...]) -> tuple[str, ...]:
+    """The config set this transaction snapshotted: journaled since the set became a flow
+    setting; older journals used the fixed set."""
+    recorded = journal.payload_of(Step.SNAPSHOT_COMPLETE).get("relpaths")
+    if isinstance(recorded, list) and recorded and all(isinstance(rel, str) and rel for rel in recorded):
+        return tuple(recorded)
+    return tuple(default)
+
+
+def _put_prior_back(journal: UpdateJournal, installer, app_path: Path, prior: Path | None, txid: str) -> None:
+    """Put the previous app back, or confirm an earlier attempt already did. Raises when neither
+    can be shown, so the rollback is reported incomplete instead of claimed."""
+    if prior is not None and prior.exists():
+        if installer is None:
+            raise RuntimeError("no installer can put the previous app back")
+        if not journal.has(Step.RESTORING_PRIOR):
+            journal.append(Step.RESTORING_PRIOR, {"prior_path": str(prior)})
+        outcome = installer.restore_prior(app_path, prior, txid=txid)
+        if not outcome.ok:
+            raise RuntimeError(f"restore_prior failed: {outcome.detail}")
+        return
+    if journal.has(Step.RESTORING_PRIOR) and Path(app_path).exists():
+        return  # the restore ran and used the backup up; the previous app is in place
+    raise RuntimeError("the previous app backup is unavailable")
+
+
+def _complete_missing_migration(*, journal: UpdateJournal, tx_dir: Path, data_dir: Path, decided: dict,
+                                installed_version: str, target_version: str,
+                                migration_catalog: MigrationCatalog | None) -> bool:
+    """Before recovery finalizes a swap whose MIGRATED line is missing, make sure the data the
+    new version runs on was really migrated. False means roll back instead.
+
+    * the recorded schema already is the target: the migration finished, only its line is missing;
+    * migration snapshots exist: the process died during a migration; steps are not safe to run
+      twice, so the update is rolled back to the snapshot;
+    * otherwise the migrations run now, exactly as the update itself runs them.
+    Without a catalog nothing is known about the steps, and the swap is finalized as before."""
+    if not target_version:
+        return True
+    if read_recorded_schema(data_dir) == target_version:
+        journal.append(Step.MIGRATED, {"recovered": True, "evidence": "recorded_schema"})
+        return True
+    if migration_catalog is None:
+        return True
+    snapshots = tx_dir / "migration-snapshots"
+    if snapshots.is_dir() and any(snapshots.iterdir()):
+        logger.error("recovery found %s stopped during a migration; rolling back", tx_dir.name)
+        return False
+    result = run_migrations(
+        migration_catalog,
+        from_version=str(decided.get("installed_version") or installed_version),
+        to_version=target_version,
+        user_home=data_dir,
+        snapshot_root=snapshots,
+    )
+    if result.reason is MigrationReason.NO_PATH:
+        result = MigrationResult(True, MigrationReason.OK, applied=[])
+    if not result.ok:
+        logger.error("recovery could not migrate %s: %s", tx_dir.name, result.detail)
+        return False
+    journal.append(Step.MIGRATED, {"recovered": True, "applied": result.applied})
+    return True
+
+
 def _download_fault(reason: DownloadReason) -> UpdateFault:
     """The download failure taxonomy mapped onto the user-visible fault catalog."""
     return {
@@ -836,13 +1010,15 @@ def recover_interrupted_update(
     platform: str | None = None,
     status_store: StatusStore | None = None,
     clock: Callable[[], float] = time.time,
+    migration_catalog: MigrationCatalog | None = None,
 ) -> list[RecoveryResult]:
     """Startup recovery: find journals that never reached a terminal step.
 
     Pre-swap leftovers are aborted + cleaned (the previous version never changed).
     Post-swap leftovers get a health check against the NEW version: healthy ⇒ finalize
-    (the crash was cosmetic), unhealthy ⇒ automatic rollback + relaunch of the previous
-    version. A transaction whose owning process is still alive is left alone.
+    (the crash was cosmetic) once its migrations are known to be complete, unhealthy ⇒
+    automatic rollback + relaunch of the previous version. A transaction whose owning
+    process, or this profile's detached updater, is still alive is left alone.
     """
     data_dir = Path(data_dir)
     app_path = Path(app_path)
@@ -853,6 +1029,7 @@ def recover_interrupted_update(
     default_installer = platform_registry.installer_for(platform_key)
 
     tx_root = paths.transactions
+    worker_running = None
     for tx_dir in sorted(tx_root.iterdir()) if tx_root.is_dir() else []:
         if not tx_dir.is_dir():
             continue
@@ -863,6 +1040,15 @@ def recover_interrupted_update(
         last = journal.last_step()
         if last is None:
             continue
+        # An update still running elsewhere is not abandoned work: touching it would fight it.
+        if worker_running is None:
+            try:
+                worker_running = _foreign_worker_alive(data_dir)
+            except Exception:
+                worker_running = False
+        if worker_running or _owner_alive(journal.payload_of(Step.CREATED)):
+            results.append(RecoveryResult(txid, "left_running", "the update is still running in another process"))
+            continue
         decided = journal.payload_of(Step.DECIDED)
         target_version = str(decided.get("target_version") or "")
         # The journal records the platform it was decided for. Only this host's own installer may
@@ -872,10 +1058,12 @@ def recover_interrupted_update(
         tx_platform = platform or str(decided.get("platform") or "") or platform_key
         installer = default_installer if tx_platform == platform_key else None
 
-        swap_payload = journal.payload_of(Step.SWAPPED) or journal.payload_of(Step.SWAP_PLANNED)
+        swap_payload = (journal.payload_of(Step.SWAPPED) or journal.payload_of(Step.SWAP_PLANNED)
+                        or journal.payload_of(Step.RESTORING_PRIOR))
         prior_payload = swap_payload.get("prior_path") or ""
         prior = Path(prior_payload) if prior_payload else None
-        swapped = journal.has(Step.SWAPPED) or (prior is not None and prior.exists())
+        swapped = (journal.has(Step.SWAPPED) or journal.has(Step.RESTORING_PRIOR)
+                   or _swap_evident(installer, app_path, prior))
         if not swapped and not journal.has(Step.MIGRATED):
             staged_bundle = staging_dir_for(app_path, txid, installer)
             with contextlib.suppress(Exception):
@@ -897,6 +1085,11 @@ def recover_interrupted_update(
         partial = swapped and prior is not None and prior.exists() and callable(complete) and not complete(prior)
         # A swap that stopped between two entries is never finalized, however healthy it looks.
         health = health_probe(timeout=30.0, expected_version=expected_identity) if swapped and not partial else None
+        if health is not None and health.ok and not journal.has(Step.MIGRATED) and not _complete_missing_migration(
+                journal=journal, tx_dir=tx_dir, data_dir=data_dir, decided=decided,
+                installed_version=installed_version, target_version=target_version,
+                migration_catalog=migration_catalog):
+            health = None  # the new version runs, but on data it cannot trust: roll back
         if health is not None and health.ok:
             from core.updater.rollback import code_digest
 
@@ -917,29 +1110,32 @@ def recover_interrupted_update(
                     raise RuntimeError("the new app could not be stopped for recovery")
             else:
                 helper.shutdown_app()
-                if not helper.wait_until_stopped(timeout=30.0):
+                if not helper.wait_until_stopped(timeout=STOP_BOUND_SECONDS):
                     raise RuntimeError("the new app could not be stopped for recovery")
             if swapped:
                 if installer is None:
                     raise RuntimeError(f"no recovery installer for {tx_platform}")
-                if prior is None or not prior.exists():
-                    raise RuntimeError("the prior app backup is unavailable")
-                restore = installer.restore_prior(app_path, prior, txid=txid)
-                if not restore.ok:
-                    raise RuntimeError(restore.detail or "the prior app could not be restored")
-                if not prior.exists():
-                    shutil.copytree(app_path, prior, symlinks=True)
+                _put_prior_back(journal, installer, app_path, prior, txid)
             snapshot_dir = tx_dir / "config-snapshot"
             if snapshot_dir.exists():
-                destinations = [data_dir / rel for rel in SNAPSHOT_RELPATHS]
-                restore_tree(snapshot_dir, destinations)
+                relpaths = _snapshot_relpaths(journal, SNAPSHOT_RELPATHS)
+                restore_tree(snapshot_dir, [data_dir / rel for rel in relpaths], relative_paths=relpaths)
             runtime_snapshot = tx_dir / "runtime-snapshot"
             if runtime_snapshot.exists():
                 restore_runtime(data_dir, runtime_snapshot)
             if not helper.relaunch(app_path):
                 raise RuntimeError("the prior app was restored but could not be restarted")
-            prior_health = health_probe(timeout=30.0, expected_version=str(
-                decided.get("previous_identity") or decided.get("installed_version") or "") or None)
+            # Same fair-start verdict as the live flow (relaunch_health.py): the
+            # window is measured from the moment the restored prior version is
+            # actually up, not from the relaunch call.
+            prior_health = await_relaunch_health(
+                health_probe,
+                helper,
+                health_timeout=30.0,
+                expected_version=str(
+                    decided.get("previous_identity") or decided.get("installed_version") or ""
+                ) or None,
+            )
             if not prior_health.ok:
                 raise RuntimeError("the prior app was restored but did not become healthy")
         except Exception as exc:
@@ -950,6 +1146,8 @@ def recover_interrupted_update(
             # app or mark a rollback complete when restoration did not finish.
             results.append(RecoveryResult(txid, "rollback_failed", detail, prior_path=prior))
             continue
+        with contextlib.suppress(Exception):
+            shutil.rmtree(app_path.parent / f".vool-stage-{txid}", ignore_errors=True)
         journal.append(Step.ROLLED_BACK, {"detail": "automatic rollback during startup recovery"})
         status.publish(
             UpdatePhase.ROLLED_BACK,
@@ -957,7 +1155,10 @@ def recover_interrupted_update(
             fault=UpdateFault.HEALTH_CHECK_FAILED,
         )
         results.append(
-            RecoveryResult(txid, "rolled_back", "new version unhealthy after crash", prior_path=prior if prior and prior.exists() else None)
+            RecoveryResult(txid, "rolled_back",
+                           "new version unhealthy after crash" if journal.has(Step.SWAPPED)
+                           else "update stopped before the new version was put in place",
+                           prior_path=prior if prior and prior.exists() else None)
         )
     return results
 

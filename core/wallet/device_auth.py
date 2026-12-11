@@ -33,7 +33,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Protocol
 
-from core import posix_tools
+from core import apple_developer_tools, posix_tools
 
 SERVICE = "com.vool.wallet.unlock"
 SWIFTC = "/usr/bin/swiftc"
@@ -149,7 +149,11 @@ def shipped_helper() -> Path | None:
 
 
 def toolchain_available() -> bool:
-    return platform.system() == "Darwin" and (shipped_helper() is not None or posix_tools.executable(SWIFTC))
+    # Windows: posix_tools.refused() reads the spelling only, so /usr/bin/swiftc (and the developer folders
+    # installed() would stat) is never looked up there. Off Windows refused() is always False: Mac's check.
+    return platform.system() == "Darwin" and (
+        shipped_helper() is not None or (not posix_tools.refused(SWIFTC) and apple_developer_tools.installed(SWIFTC))
+    )
 
 
 # Default deployment floor for the compiled helper. Without an explicit -target, swiftc stamps

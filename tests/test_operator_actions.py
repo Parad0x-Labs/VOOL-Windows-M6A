@@ -287,17 +287,17 @@ class OperatorActionTests(unittest.TestCase):
 
         if posix_tools.active():
             # Windows withholds the two Apple Notes tools (a Mac app): listed as unavailable, with why.
-            self.assertIn("- operator: 18 available, 2 unavailable", response)
+            self.assertIn("- operator: 21 available, 2 unavailable", response)
             self.assertIn("operator.apple_note_list: unavailable (Apple Notes is a Mac app and isn't available on Windows.)", response)
         else:
-            self.assertIn("- operator: 20 available", response)  # 7 legacy + calendar/notes vertical + its read kinds declared 2026-09-15
+            self.assertIn("- operator: 23 available", response)  # 7 legacy + calendar/notes vertical + its read kinds declared 2026-09-15 + the two reminder tools (Job 6) + the reminder move (outside review R2, 2026-11-22)
         self.assertIn("- workspace:", response)
         self.assertIn("capability.expand_family", response)
         # Disabled lanes stay visible as unavailable metadata with their reason. The per-tool
         # lines are sampled per family, so the stable pin is the family's own unavailable count
-        # plus the send flag its reason names.
+        # plus the plain reason it gives (0.7.8: no policy key names in the person's text).
         self.assertIn("- email: 0 available", response)
-        self.assertIn("(set email.send_enabled)", response)
+        self.assertIn("no sending account is connected", response)
 
     def test_inspect_processes_reports_top_rows(self) -> None:
         agent = VoolAgent(backend_name="test-backend", device="openclaw-test", persona_id="default")

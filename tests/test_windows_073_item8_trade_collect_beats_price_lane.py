@@ -148,8 +148,9 @@ def _route(payload: dict[str, Any]) -> str:
     return str(payload["vool_response_commit"]["display_metadata"]["provenance"]["route"])
 
 
-def test_served_the_collect_ask_reaches_market_collect_on_windows(machine, chat, bonk_index, monkeypatch) -> None:
-    """Manual mode: the model's market.collect call is the one the approval card asks about."""
+def test_served_the_collect_ask_reaches_market_collect_on_windows(machine, chat, bonk_index, enable_web, monkeypatch) -> None:
+    """Manual mode: the model's market.collect call is the one the approval card asks about. Web lookups are on
+    (``enable_web``): Mac 0.8.0 refuses a live-data ask at the front door when they are off."""
     talk = chat(machine["desktop"])
     rounds = _model_calls_market_collect(talk, monkeypatch)
 
@@ -162,9 +163,14 @@ def test_served_the_collect_ask_reaches_market_collect_on_windows(machine, chat,
     assert len(pending) == 1 and pending[0]["intent"] == "market.collect", pending
 
 
-def test_served_the_collect_ask_runs_market_collect_on_windows(machine, chat, bonk_index, monkeypatch) -> None:
-    """Auto mode: market.collect runs. Web lookups are off in the test home, so the tool's own refusal is in
-    the reply (the stubbed model writes no synthesis, so the runtime shows the tool result as is)."""
+def test_served_the_collect_ask_runs_market_collect_on_windows(machine, chat, bonk_index, enable_web, monkeypatch) -> None:
+    """Auto mode: market.collect runs. The tool's own web check is held off, so its own refusal is in the reply
+    and nothing goes to the network (the stubbed model writes no synthesis, so the runtime shows the tool result
+    as is). Mac 0.8.0 refuses a live-data ask at the front door when web lookups are off, so the turn itself has
+    them on (``enable_web``)."""
+    from core import market_data
+
+    monkeypatch.setattr(market_data, "_web_on", lambda _source_context: False)
     talk = chat(machine["desktop"])
     rounds = _model_calls_market_collect(talk, monkeypatch)
 
@@ -175,7 +181,7 @@ def test_served_the_collect_ask_runs_market_collect_on_windows(machine, chat, bo
     assert "Collecting trades uses public DEX candles" in reply and "| Asset | Price |" not in reply, reply
 
 
-def test_served_the_collect_ask_off_windows_is_unchanged(machine, chat, bonk_index, monkeypatch) -> None:
+def test_served_the_collect_ask_off_windows_is_unchanged(machine, chat, bonk_index, enable_web, monkeypatch) -> None:
     talk = chat(machine["desktop"])
     _on(False, monkeypatch)
     rounds = _model_calls_market_collect(talk, monkeypatch)

@@ -129,8 +129,6 @@ _USER_OWN_ACTION_RE = re.compile(
     re.IGNORECASE,
 )
 
-_SAFE_MACHINE_ROOT_NAMES = ("Desktop", "Downloads", "Documents")
-
 
 def _clean_path(candidate: str) -> str:
     """The path without the sentence punctuation after it. A trailing `..` is the parent folder, not
@@ -183,13 +181,26 @@ def allowed_write_roots(source_context: dict[str, object] | None) -> list[Path]:
     if workspace and not windows_path_policy.refused_form(workspace, network_only=True):
         with contextlib.suppress(Exception):
             roots.append(Path(workspace).expanduser().resolve())
-    home = Path.home()
-    for name in _SAFE_MACHINE_ROOT_NAMES:
-        try:
-            roots.append(windows_known_folders.safe_folder(name, home).resolve())
-        except Exception:
-            continue
-    return _windows_writable(roots)
+    from core import windows_write_gate
+
+    # Windows: the known-folder seam (a Desktop the shell moved) or the write gate's own seam.
+    if windows_known_folders._IS_WINDOWS or windows_write_gate.active():
+        from core.safe_folder_names import ENGLISH_DIR_NAMES, ROOT_KEYS
+
+        home = Path.home()
+        for name in (ENGLISH_DIR_NAMES[key] for key in ROOT_KEYS):
+            try:
+                roots.append(windows_known_folders.safe_folder(name, home).resolve())
+            except Exception:
+                continue
+        return _windows_writable(roots)
+    # The same three roots the machine tools write into (core.safe_folder_names), so a Linux
+    # desktop whose Desktop is ~/Schreibtisch is judged against that folder, not an English one.
+    with contextlib.suppress(Exception):
+        from core.safe_folder_names import safe_root_paths
+
+        roots.extend(safe_root_paths(Path.home()))
+    return roots
 
 
 def _windows_writable(roots: list[Path]) -> list[Path]:

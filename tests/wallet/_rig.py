@@ -22,6 +22,8 @@ OTHER_DESTINATION = "Vote111111111111111111111111111111111111111"
 #: The public cluster genesis hashes (getGenesisHash), verified live on 2026-09-14.
 DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
 MAINNET_GENESIS = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
+#: The recent blockhash getLatestBlockhash answers until a test moves the cluster on (:meth:`ScriptedRpc.advance_blockhash`).
+RIG_BLOCKHASH = "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi"
 
 
 class ScriptedRpc:
@@ -41,6 +43,16 @@ class ScriptedRpc:
         self.fee_for_message: int | None = 5_000
         self.rent_minimum = 650_240
         self.slot = 1
+        #: the recent blockhash getLatestBlockhash answers. A real cluster moves on every slot (about 400 ms); this one
+        #: stands still, so payments made in one test share it, unless the test moves it on (:meth:`advance_blockhash`),
+        #: sets ``blockhash_moves_after_reads`` (the cluster moves on once that many more reads were answered) or sets
+        #: ``blockhash_moves_every_read`` (the cluster moves on after every read, as a real one does between payments
+        #: that each take several round trips to it)
+        self.blockhash = RIG_BLOCKHASH
+        self.blockhash_moves_after_reads = 0
+        self.blockhash_moves_every_read = False
+        self.blockhash_reads = 0
+        self._blockhash_generation = 0
         self.block_height = 50
         self.finalized_block_height = 50
         self.last_valid_block_height = 100
@@ -90,7 +102,7 @@ class ScriptedRpc:
                 method = body.get("method")
                 params = body.get("params") or []
                 if method == "getLatestBlockhash":
-                    result: Any = {"context": {"slot": rpc.slot}, "value": {"blockhash": "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi", "lastValidBlockHeight": rpc.last_valid_block_height}}
+                    result: Any = {"context": {"slot": rpc.slot}, "value": {"blockhash": rpc._read_blockhash(), "lastValidBlockHeight": rpc.last_valid_block_height}}
                 elif method == "getFeeForMessage":
                     result = {"context": {"slot": rpc.slot}, "value": rpc.fee_for_message}
                 elif method == "getMinimumBalanceForRentExemption":
@@ -241,6 +253,30 @@ class ScriptedRpc:
         with self._lock:
             raws = list(self.sent)
         return {str(Transaction.from_bytes(raw).signatures[0]) for raw in raws}
+
+    def advance_blockhash(self) -> str:
+        """The cluster moves on to its next slot's recent blockhash (a new valid 32-byte hash), as a real one does
+        about every 400 ms. Returns it."""
+        import hashlib
+
+        from solders.hash import Hash
+
+        with self._lock:
+            self._blockhash_generation += 1
+            self.blockhash = str(Hash(hashlib.sha256(f"scripted-rpc-blockhash-{self._blockhash_generation}".encode()).digest()))
+            return self.blockhash
+
+    def _read_blockhash(self) -> str:
+        with self._lock:
+            self.blockhash_reads += 1
+            moves = self.blockhash_moves_after_reads
+            if moves > 0:
+                self.blockhash_moves_after_reads = moves - 1
+            answer = self.blockhash
+            every = self.blockhash_moves_every_read
+        if moves == 1 or every:
+            self.advance_blockhash()
+        return answer
 
     def send_count(self) -> int:
         with self._lock:
@@ -511,13 +547,16 @@ def key_leaked(secret: str, text: str, *, window: int = 20) -> str | None:
 _LEAK_TOKEN_RE = re.compile(r"[a-z]+")
 
 
-def phrase_leaked(phrase: str, text: str, *, run: int = 3, distinct: int = 6) -> str | None:
+def phrase_leaked(phrase: str, text: str, *, run: int = 3, distinct: int = 6, window: int = 40) -> str | None:
     """Say why `text` carries the recovery phrase, or None.
 
     A leak is the phrase itself (whitespace / punctuation / quoting normalized away), a run of `run` consecutive
-    phrase words in phrase order, or `distinct` or more distinct phrase words present as whole tokens. One BIP-39
-    word on its own is not a leak: most of the 2048 are ordinary English ("page", "ask", "state", "once"), so the
-    earlier per-word membership checks turned red at a rate set by the random phrase draw, never by the runtime.
+    phrase words in phrase order, or `distinct` or more distinct phrase words as whole tokens within any `window`
+    consecutive tokens. One BIP-39 word on its own is not a leak: most of the 2048 are ordinary English ("page",
+    "ask", "state", "once"), so the earlier per-word membership checks turned red at a rate set by the random phrase
+    draw, never by the runtime. The window matters for the same reason: a model prompt runs to thousands of words,
+    so six common phrase words ("include limit own people right treat") turned up scattered across a whole system
+    prompt by chance (main CI #673). A leaked phrase, even reordered or reformatted, sits together.
     Used for model prompts, rendered pages, JSON surfaces and database dumps alike.
     """
     words = [w for w in str(phrase or "").lower().split() if w]
@@ -529,8 +568,15 @@ def phrase_leaked(phrase: str, text: str, *, run: int = 3, distinct: int = 6) ->
     for i in range(0, max(0, len(words) - run + 1)):
         if " " + " ".join(words[i:i + run]) + " " in norm:
             return f"consecutive phrase words {i + 1}-{i + run}"
-    tokens = set(norm.split())
-    present = sorted(w for w in set(words) if w in tokens)
-    if len(present) >= distinct:
-        return f"{len(present)} distinct phrase words present: {present}"
+    tokens = norm.split()
+    phrase_words = set(words)
+    hits = [(i, t) for i, t in enumerate(tokens) if t in phrase_words]
+    for start, (first, _word) in enumerate(hits):
+        near = set()
+        for position, word in hits[start:]:
+            if position - first >= window:
+                break
+            near.add(word)
+        if len(near) >= distinct:
+            return f"{len(near)} distinct phrase words present within {window} words: {sorted(near)}"
     return None

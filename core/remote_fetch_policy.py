@@ -117,16 +117,24 @@ def remote_fetch_allowed_by_context(source_context: dict[str, Any] | None) -> bo
     forbade.  This only ever NARROWS: a request that froze nothing (the common
     case, and every parent turn whose own text already carries the veto) leaves
     the boundary exactly as it was.
+
+    A turn under a skill's egress lock (a private read was seated on it,
+    core.turn_prohibitions.freeze_skill_egress_lock) is not allowed whatever the
+    context's explicit key says: the lock only narrows, so it is read first.
     """
 
     context = dict(source_context or {})
-    if "allow_remote_fetch" in context:
-        return bool(context.get("allow_remote_fetch"))
     from core.turn_prohibitions import (
         FAMILY_TOOLS,
         FAMILY_WEB,
         conserved_request_prohibitions,
+        skill_egress_locked,
     )
+
+    if skill_egress_locked(context):
+        return False
+    if "allow_remote_fetch" in context:
+        return bool(context.get("allow_remote_fetch"))
 
     prohibitions = conserved_request_prohibitions(context)
     if prohibitions.prohibits_family(FAMILY_WEB) or prohibitions.prohibits_family(
@@ -151,6 +159,15 @@ def remote_turn_active() -> bool:
     from core.request_trust import turn_is_remote
 
     return turn_is_remote(_SCOPE_CONTEXT.get())
+
+
+def current_remote_fetch_context() -> dict[str, Any]:
+    """Read the server-bound turn identity at a final disclosure boundary.
+
+    This grants nothing: callers may only tighten an existing turn or label
+    its outbound request. Runtime worker pools propagate this scope.
+    """
+    return dict(_SCOPE_CONTEXT.get() or {})
 
 
 def _utcnow_iso() -> str:
@@ -179,31 +196,110 @@ def _active_mode_label() -> str:
 #: The one sentence the product says when Local Only refuses to leave the machine.
 #: Named once so the served UI, the CLI and the receipts cannot drift from each other.
 LOCAL_ONLY_EGRESS_DENIAL = (
-    "Local Only is in force for this turn, so this request was not sent and no socket was "
-    "opened. Loopback and operator-owned LAN endpoints stay available, and web search "
-    "through VOOL's built-in browser still works. To open this page directly, leave Local "
-    "Only by changing the model selection."
+    "This chat is Offline, so nothing may leave this computer and VOOL did not go online. "
+    "To let VOOL look things up on the web, choose Computer + web or Local first in the model menu."
 )
+
+
+#: What the user is told when a live question (weather, prices, news) cannot be looked up this
+#: turn. One sentence per cause, each naming the way out, so the reply never reads as an outage.
+#: The opening words are kept stable ("Live web lookup is ...") for log and test readers.
+WEB_OFF_TEXT = (
+    "Live web lookup is off: Web lookups are switched off, so I can't check current weather, "
+    "prices or news. You can turn them on in Settings, Privacy & Permissions."
+)
+OFFLINE_TEXT = (
+    "Live web lookup is off because this chat is Offline: nothing leaves this computer, so I "
+    "can't check current weather, prices or news. Choosing Computer + web or Local first in the "
+    "model menu allows web lookups for this chat."
+)
+MACHINE_OFFLINE_TEXT = (
+    "Live web lookup is off because VOOL is set to keep everything on this computer, so I can't "
+    "check current weather, prices or news."
+)
+
+
+#: An Offline chat asked to look something up that is not weather, prices or news.
+OFFLINE_LOOKUP_TEXT = (
+    "This chat is Offline: nothing leaves this computer, so I can't look this up online. "
+    "Choosing Computer + web or Local first in the model menu allows web lookups for this chat."
+)
+#: The Web lookups switch is off and the ask is a lookup that is not weather, prices or news.
+WEB_OFF_LOOKUP_TEXT = (
+    "Web lookups are off, so I can't look this up online. You can turn them on in Settings, "
+    "Privacy & Permissions."
+)
+#: The machine keeps everything on this computer and the ask is a lookup.
+MACHINE_OFFLINE_LOOKUP_TEXT = (
+    "VOOL is set to keep everything on this computer, so I can't look this up online."
+)
+#: Web lookups were forced off when VOOL started (`VOOL_DISABLE_WEB` / `VOOL_NO_WEB`). The Settings
+#: switch cannot turn them back on, so these do not send the person there (review finding
+#: 2026-10-18; measured again 2026-11-12 on the v0.8 candidate, where the lookup refusal did).
+WEB_FORCED_OFF_TEXT = (
+    "Live web lookup is off: Web lookups are switched off, so I can't check current weather, "
+    "prices or news."
+)
+WEB_FORCED_OFF_LOOKUP_TEXT = "Web lookups are off, so I can't look this up online."
+
+
+def web_unavailable_reason(source_context: dict[str, Any] | None = None) -> str:
+    """Why THIS turn has no web, in the user's words: machine-wide offline, an Offline chat, or
+    the switch. With no context given, the turn's bound scope is read (tool surfaces)."""
+    if source_context is None:
+        source_context = dict(_SCOPE_CONTEXT.get() or {})
+    windows_machine = False
+    try:
+        from core.policy_engine import local_only_mode
+
+        if local_only_mode():
+            if _windows_machine_local_only(source_context):
+                # Windows: the machine setting keeps browser web search unless the owner's switch
+                # blocks it, so Mac's "keep everything on this computer" is said only when true.
+                state = local_only_web_block_setting()
+                if state is True:
+                    return WINDOWS_MACHINE_WEB_BLOCKED_TEXT
+                if state is None:
+                    return WINDOWS_MACHINE_WEB_UNKNOWN_TEXT
+                if _web_lookups_switched_on():
+                    return WINDOWS_MACHINE_LOCAL_ONLY_TEXT
+                windows_machine = True
+            else:
+                return MACHINE_OFFLINE_TEXT
+    except Exception:
+        pass
+    if not windows_machine:
+        try:
+            from core.auto_local_only_mode import turn_is_offline
+
+            if turn_is_offline(dict(source_context or {})):
+                return OFFLINE_TEXT
+        except Exception:
+            pass
+    try:
+        from core.policy_engine import web_forced_off_by_environment
+
+        if web_forced_off_by_environment():
+            return WEB_FORCED_OFF_TEXT
+    except Exception:
+        pass
+    return WEB_OFF_TEXT
+
+
+def lookup_unavailable_reason(source_context: dict[str, Any] | None = None) -> str:
+    """`web_unavailable_reason`'s wording for a lookup that is not live weather, prices or news."""
+    return {
+        MACHINE_OFFLINE_TEXT: MACHINE_OFFLINE_LOOKUP_TEXT,
+        WINDOWS_MACHINE_LOCAL_ONLY_TEXT: WINDOWS_MACHINE_LOCAL_ONLY_LOOKUP_TEXT,
+        WINDOWS_MACHINE_WEB_BLOCKED_TEXT: WINDOWS_MACHINE_WEB_BLOCKED_LOOKUP_TEXT,
+        WINDOWS_MACHINE_WEB_UNKNOWN_TEXT: WINDOWS_MACHINE_WEB_UNKNOWN_LOOKUP_TEXT,
+        OFFLINE_TEXT: OFFLINE_LOOKUP_TEXT,
+        WEB_FORCED_OFF_TEXT: WEB_FORCED_OFF_LOOKUP_TEXT,
+    }.get(web_unavailable_reason(source_context), WEB_OFF_LOOKUP_TEXT)
 
 
 #: Where the owner's switch lives, named once so every refusal points at the same control.
 LOCAL_ONLY_WEB_SWITCH = "Settings → Privacy & Permissions → Block web search in Local Only"
-
-#: The HTTP door's Local Only sentence while the owner's switch is on: the default sentence says web
-#: search through the browser still works, which is then not true.
-LOCAL_ONLY_EGRESS_DENIAL_WEB_BLOCKED = (
-    "Local Only is in force for this turn, so this request was not sent and no socket was "
-    "opened. Loopback and operator-owned LAN endpoints stay available. Web search through "
-    f"VOOL's built-in browser is turned off in Local Only too ({LOCAL_ONLY_WEB_SWITCH}). To open "
-    "this page directly, leave Local Only by changing the model selection."
-)
-LOCAL_ONLY_EGRESS_DENIAL_WEB_UNKNOWN = (
-    "Local Only is in force for this turn, so this request was not sent and no socket was "
-    "opened. Loopback and operator-owned LAN endpoints stay available. Web search through "
-    "VOOL's built-in browser is refused in Local Only too, because VOOL could not read the "
-    f"setting {LOCAL_ONLY_WEB_SWITCH}. To open this page directly, leave Local Only by changing "
-    "the model selection."
-)
 
 #: The web gate's refusal while Local Only is on and the owner turned the switch on.
 LOCAL_ONLY_WEB_BLOCKED_DENIAL = (
@@ -218,6 +314,84 @@ LOCAL_ONLY_WEB_UNKNOWN_DENIAL = (
     "search in Local Only (saving it again repairs the setting). Pages on this computer and on "
     "your own network stay available."
 )
+
+
+#: Windows only: the HTTP door's sentence when the MACHINE is set to Local Only
+#: (``system.local_only_mode``) and the chat is not Offline. On Windows that setting keeps web
+#: search through the built-in browser (Jesse's 0.7 rule), so Mac's "nothing may leave this
+#: computer" would over-promise. Words: Product Copy, 8 Dec (no Settings control names the
+#: machine-wide setting, so the "turn off" sentence is left out).
+WINDOWS_LOCAL_ONLY_EGRESS_DENIAL = (
+    "VOOL is set to Local Only on this computer, so this request was not sent and nothing goes to "
+    "a cloud AI. Web search through VOOL's built-in browser still works, and pages on this computer "
+    "or your own network stay available."
+)
+#: The same, while the owner's switch is on: web search through the browser is then off too.
+LOCAL_ONLY_EGRESS_DENIAL_WEB_BLOCKED = (
+    "VOOL is set to Local Only on this computer, so this request was not sent and nothing goes to "
+    f"a cloud AI. Web search through VOOL's built-in browser is turned off too ({LOCAL_ONLY_WEB_SWITCH}). "
+    "Pages on this computer or your own network stay available."
+)
+#: The same, while the switch cannot be read (unknown fails closed).
+LOCAL_ONLY_EGRESS_DENIAL_WEB_UNKNOWN = (
+    "VOOL is set to Local Only on this computer, so this request was not sent and nothing goes to "
+    f"a cloud AI. VOOL could not read the setting {LOCAL_ONLY_WEB_SWITCH}, so it also refuses web "
+    "search until it can; saving that setting again repairs it. Pages on this computer or your own "
+    "network stay available."
+)
+#: Windows only: the live-data and lookup reasons for that machine setting. With the switch off
+#: Mac's MACHINE_OFFLINE_TEXT would be untrue (browser search works), so the reason is the
+#: Web lookups switch's or Offline's as on any other turn; these two cover the switch on/unreadable.
+WINDOWS_MACHINE_LOCAL_ONLY_TEXT = (
+    "Live web lookup is limited because VOOL is set to Local Only on this computer: I can't fetch "
+    "current weather, prices or news from their services directly, but I can search the web for them "
+    "through VOOL's built-in browser."
+)
+WINDOWS_MACHINE_LOCAL_ONLY_LOOKUP_TEXT = (
+    "VOOL is set to Local Only on this computer, so I can't fetch this directly, but I can search "
+    "the web for it through VOOL's built-in browser."
+)
+WINDOWS_MACHINE_WEB_BLOCKED_TEXT = (
+    f"Live web lookup is off because VOOL is set to Local Only and {LOCAL_ONLY_WEB_SWITCH} is on, "
+    "so I can't check current weather, prices or news."
+)
+WINDOWS_MACHINE_WEB_BLOCKED_LOOKUP_TEXT = (
+    f"Live web lookup is off because VOOL is set to Local Only and {LOCAL_ONLY_WEB_SWITCH} is on, "
+    "so I can't look this up online."
+)
+WINDOWS_MACHINE_WEB_UNKNOWN_TEXT = (
+    f"Live web lookup is off because VOOL could not read the setting {LOCAL_ONLY_WEB_SWITCH} while "
+    "Local Only is on, so I can't check current weather, prices or news."
+)
+WINDOWS_MACHINE_WEB_UNKNOWN_LOOKUP_TEXT = (
+    f"Live web lookup is off because VOOL could not read the setting {LOCAL_ONLY_WEB_SWITCH} while "
+    "Local Only is on, so I can't look this up online."
+)
+
+
+def _windows_machine_local_only(source_context: dict[str, Any] | None) -> bool:
+    """Windows, the machine set to Local Only, and this chat not Offline. Always False off Windows."""
+    try:
+        from core import windows_write_gate
+
+        if not windows_write_gate.active():
+            return False
+        from core.auto_local_only_mode import turn_selected_offline
+        from core.policy_engine import local_only_mode
+
+        return bool(local_only_mode()) and not turn_selected_offline(dict(source_context or {}))
+    except Exception:
+        return False
+
+
+def _local_only_denial_text(source_context: dict[str, Any] | None = None) -> str:
+    """The HTTP door's Offline sentence: Mac's, except on Windows for the machine-wide setting."""
+    if not _windows_machine_local_only(source_context):
+        return LOCAL_ONLY_EGRESS_DENIAL
+    state = local_only_web_block_setting()
+    if state is False:
+        return WINDOWS_LOCAL_ONLY_EGRESS_DENIAL
+    return LOCAL_ONLY_EGRESS_DENIAL_WEB_BLOCKED if state is True else LOCAL_ONLY_EGRESS_DENIAL_WEB_UNKNOWN
 
 
 def local_only_web_block_setting() -> bool | None:
@@ -240,13 +414,19 @@ def local_only_web_block_reason(source_context: dict[str, Any] | None = None) ->
     """Why web search and page fetches are refused for THIS turn, or None when they are not.
 
     The one decision behind the owner's "Block web search in Local Only" switch. It binds only
-    while Local Only binds the turn (`local_only_active`); outside Local Only it is always None,
-    whatever the switch says. With Local Only on: switch off -> None (today's behaviour: web search
-    through the browser stays available); switch on -> the refusal; switch unreadable -> the
-    refusal that says so (unknown fails closed). The switch is read first, so a machine with the
-    switch off pays nothing more than one small file read.
+    while the turn may not use a cloud model (`core.auto_local_only_mode.turn_is_local_only`: the
+    Computer + web and Offline lanes and every other source of the 0.7 "Local Only"), or while it is
+    Offline (`local_only_active`); outside them it is always None, whatever the switch says. Inside:
+    switch off -> None (web search stays available, as Mac's Computer + web lane has it); switch on
+    -> the refusal; switch unreadable -> the refusal that says so (unknown fails closed).
     """
-    if not local_only_active(source_context):
+    context = dict(source_context if source_context is not None else (_SCOPE_CONTEXT.get() or {}))
+    no_cloud = False
+    with contextlib.suppress(Exception):
+        from core.auto_local_only_mode import turn_is_local_only
+
+        no_cloud = bool(turn_is_local_only(context))
+    if not no_cloud and not local_only_active(context):
         return None
     state = local_only_web_block_setting()
     if state is False:
@@ -277,30 +457,27 @@ def local_only_web_refusal(url: str, source_context: dict[str, Any] | None = Non
     return reason
 
 
-def _local_only_denial_text() -> str:
-    """The HTTP door's Local Only sentence, true to the owner's switch."""
-    state = local_only_web_block_setting()
-    if state is False:
-        return LOCAL_ONLY_EGRESS_DENIAL
-    return LOCAL_ONLY_EGRESS_DENIAL_WEB_BLOCKED if state is True else LOCAL_ONLY_EGRESS_DENIAL_WEB_UNKNOWN
-
-
 def local_only_active(source_context: dict[str, Any] | None = None) -> bool:
-    """Whether Local Only binds THIS turn — by operator selection or by profile.
+    """Whether zero public egress binds THIS turn ("Offline") — by operator selection or by profile.
 
     Two independent sources, either sufficient:
 
-    * the operator picked the Local Only Auto lane for this turn
-      (``core.auto_local_only_mode.turn_is_local_only``), or
-    * the machine is configured local-only
-      (``core.policy_engine.local_only_mode``), which is how a local-only install
+    * the operator picked the Offline Auto lane for this turn
+      (``core.auto_local_only_mode.turn_is_offline``), or
+    * the machine is configured local-only ("Keep everything on this machine",
+      ``core.policy_engine.local_only_mode``), which is how a local-only install
       or profile binds turns that never named a lane.
+
+    The "Computer + web" lane (``vool-local-only``) is deliberately NOT a source:
+    it removes the cloud-model arm only, and web lookups for it follow the Web
+    lookups switch. Owner decision 2026-11-11: a local AI asked for today's
+    weather or an exchange rate should be able to look it up.
     """
     context = dict(source_context if source_context is not None else (_SCOPE_CONTEXT.get() or {}))
     with contextlib.suppress(Exception):
-        from core.auto_local_only_mode import turn_is_local_only
+        from core.auto_local_only_mode import turn_is_offline
 
-        if turn_is_local_only(context):
+        if turn_is_offline(context):
             return True
     try:
         from core.policy_engine import local_only_mode
@@ -310,17 +487,35 @@ def local_only_active(source_context: dict[str, Any] | None = None) -> bool:
         return False
 
 
-def _local_only_egress_forbidden(
-    source_context: dict[str, Any] | None, url: str
-) -> tuple[bool, str]:
-    """Is this URL public egress under an active Local Only?
+#: Names that only a resolver on this machine or this network answers for. Anything else is a
+#: public name, and resolving it already tells a public DNS server what the turn was about to read.
+_LOCAL_NAME_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal", ".localhost")
 
-    Local Only means ZERO public-network egress — not "no cloud models". The
-    product has always said so: the composer entry reads "this machine only ·
-    cloud blocked". The policy did not, because `allow_web_fallback` stayed true
-    under `local_only_mode`, so search, direct fetch, browser navigation to public
-    origins, fallback scrapers and attachment URL retrieval all remained reachable
-    in the one mode whose whole promise is that they are not.
+
+def _could_be_local_without_public_dns(url: str) -> bool:
+    import ipaddress
+    from urllib.parse import urlparse
+
+    host = str(urlparse(str(url or "")).hostname or "").strip().lower().strip("[]")
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    return "." not in host or host.endswith(_LOCAL_NAME_SUFFIXES)
+
+
+def _local_only_egress_forbidden(
+    source_context: dict[str, Any] | None, url: str, *, lookup: bool = False
+) -> tuple[bool, str]:
+    """Is this URL public egress under an active Offline mode?
+
+    Offline means ZERO public-network egress — not just "no cloud models".
+    Search, direct fetch, browser navigation to public origins, fallback scrapers
+    and attachment URL retrieval are all refused in it. (The Computer + web lane
+    blocks cloud models only; see :func:`local_only_active`.)
 
     Bound HERE because this is the single outbound door every one of those lanes
     already converges on; a door added later cannot forget to ask.
@@ -332,13 +527,18 @@ def _local_only_egress_forbidden(
     """
     if not local_only_active(source_context):
         return False, ""
+    if lookup and not _could_be_local_without_public_dns(url):
+        # A lookup to a public name (wttr.in, a search engine) is refused WITHOUT resolving it:
+        # measured, Local Only refused the fetch only after the name had gone to DNS. A loopback,
+        # LAN or literal address (a self-hosted SearXNG) is still classified as before.
+        return True, _local_only_denial_text(source_context)
     try:
         from core import windows_cloud_gate
 
         # Windows: a host the cloud gate names a cloud provider is never this machine or the LAN
         # (literal local addresses are not cloud), so it is public egress with no name lookup.
         if windows_cloud_gate.active() and windows_cloud_gate.is_cloud_provider_request(url):
-            return True, _local_only_denial_text()
+            return True, _local_only_denial_text(source_context)
     except Exception:
         pass
     try:
@@ -349,8 +549,37 @@ def _local_only_egress_forbidden(
     except Exception:
         # A classifier that cannot answer has not said "local". Fail CLOSED: in
         # Local Only the safe default is refusing to leave the machine.
-        return True, _local_only_denial_text()
-    return True, _local_only_denial_text()
+        return True, _local_only_denial_text(source_context)
+    return True, _local_only_denial_text(source_context)
+
+
+def offline_turn_active() -> bool:
+    """Whether the turn running on THIS thread is Offline: zero public egress, whatever door asks.
+
+    The question every transport that is not the HTTP door asks before it connects: the process
+    connection guard (``core.private_web``), plugin network, mail. Read from the turn's own scope
+    (worker pools inherit it), so a background job outside any turn is not this turn's to stop.
+    Inside a turn, an Offline reading that cannot be taken counts as Offline (fail closed).
+    """
+    context = _SCOPE_CONTEXT.get()
+    if context is None:
+        return False
+    try:
+        return bool(local_only_active(context))
+    except Exception:
+        return True
+
+
+def offline_refuses(url: str = "") -> bool:
+    """Whether an Offline turn may NOT reach *url* (an empty one is never local).
+
+    Same law as the HTTP door: a public name is refused before any DNS lookup; a loopback, LAN or
+    literal private address (a LAN mail server, a LAN model box) stays allowed.
+    """
+    if not offline_turn_active():
+        return False
+    forbidden, _reason = _local_only_egress_forbidden(_SCOPE_CONTEXT.get() or {}, str(url or ""), lookup=True)
+    return bool(forbidden)
 
 
 def effective_web_available(source_context: dict[str, Any] | None = None) -> bool:
@@ -363,6 +592,16 @@ def effective_web_available(source_context: dict[str, Any] | None = None) -> boo
     """
     if local_only_active(source_context):
         return False
+    try:
+        from core.policy_engine import allow_web_fallback
+
+        return bool(allow_web_fallback())
+    except Exception:
+        return False
+
+
+def _web_lookups_switched_on() -> bool:
+    """The Web lookups switch alone; Local Only is the door's own, earlier check."""
     try:
         from core.policy_engine import allow_web_fallback
 
@@ -422,6 +661,8 @@ def browser_navigation_refusal(url: str) -> str | None:
 
     The rest is Windows only, behind the Windows rule's seam (`core.windows_write_gate.active`).
     Off Windows it answers None, so the browser doors keep their veto-only check unchanged there.
+    First of it: a chat the owner put Offline refuses a public address (`_windows_offline_chat_refusal`,
+    with a ``denied`` receipt); the machine-wide Local Only setting does not.
     """
 
     switch_refusal = local_only_web_refusal(url)
@@ -433,6 +674,10 @@ def browser_navigation_refusal(url: str) -> str | None:
 
     if not windows_write_gate.active():
         return None
+    offline_refusal = _windows_offline_chat_refusal(url)
+    if offline_refusal is not None:
+        _record_local_only_web_denial(url, offline_refusal, decided_by="remote_fetch_policy.offline_browser")
+        return offline_refusal
     from core.effect_gateway import current_effect_ledger
 
     ledger = current_effect_ledger()
@@ -466,7 +711,35 @@ def browser_navigation_refusal(url: str) -> str | None:
     return f"network fetch denied by the permission gateway: {reason}"
 
 
-def _record_local_only_web_denial(url: str, reason: str) -> None:
+def _windows_offline_chat_refusal(url: str) -> str | None:
+    """Windows: a chat the owner put Offline starts no browser for a public address (Mac's Offline
+    promise: nothing leaves this computer). This computer and the owner's own network stay open,
+    by the same endpoint law the door uses. The machine-wide Local Only setting is NOT this: there
+    browser web search stays available (Jesse's 0.7 rule), so only the chat's own Offline choice
+    counts. Callers ask this only on Windows."""
+    context = dict(_SCOPE_CONTEXT.get() or {})
+    try:
+        from core.auto_local_only_mode import turn_selected_offline
+
+        if not turn_selected_offline(context):
+            return None
+    except Exception:
+        # An Offline reading that cannot be taken counts as Offline (fail closed), as
+        # `offline_turn_active` does; a missing scope ({}) reads not-Offline above, never here.
+        pass
+    try:
+        from core.auto_local_only_mode import endpoint_is_local
+
+        if _could_be_local_without_public_dns(url) and endpoint_is_local(url):
+            return None
+    except Exception:
+        pass
+    return LOCAL_ONLY_EGRESS_DENIAL
+
+
+def _record_local_only_web_denial(
+    url: str, reason: str, *, decided_by: str = "remote_fetch_policy.local_only_web_switch"
+) -> None:
     """One ``denied`` receipt for a web gate refusal, carrying the host and nothing else."""
     from core.effect_gateway import (
         DECISION_DENIED,
@@ -487,10 +760,16 @@ def _record_local_only_web_denial(url: str, reason: str) -> None:
             reason=reason,
             host=_host_of(url),
             mode=_active_mode_label(),
-            decided_by="remote_fetch_policy.local_only_web_switch",
+            decided_by=decided_by,
             recorded_at=_utcnow_iso(),
         ),
     )
+
+
+class PrivateWebDownError(RemoteFetchRefusedError):
+    """Private web is on and its route (Tor or the person's VPN) cannot carry traffic now.
+
+    The message is a plain sentence meant to reach the person as it stands."""
 
 
 def open_remote(
@@ -504,6 +783,7 @@ def open_remote(
     no_proxy: bool = False,
     redirect_policy: str = "follow",
     pinned_addresses: tuple[str, ...] | None = None,
+    lookup: bool = False,
 ) -> Any:
     """The ONE outbound HTTP door: enforce the veto, then report, then open.
 
@@ -552,6 +832,14 @@ def open_remote(
     reached with their key, and the keyless scraper that reads Brave's HTML,
     are the same host and opposite facts about whether the credential they pay
     for did any work.
+
+    `lookup=True` marks a fetch made to look something up for the person: search, a page read,
+    weather, prices, rates, news. Settings promises "nothing goes online for lookups until you
+    switch this on", so the door refuses such a fetch while Web lookups is off, with a record,
+    before any DNS or socket. Measured on 1cbf433 with the switch off: weather (wttr.in) and the
+    bitcoin price (CoinGecko) were fetched live because the lane that fetched them never asked
+    the switch; asked HERE, a lane that forgets still cannot go online. Fetches that are not
+    lookups (update checks, model downloads, keyed services the person set up) leave it False.
     """
 
     from core.effect_gateway import current_effect_ledger
@@ -567,12 +855,10 @@ def open_remote(
     if refusal is not None:
         # Local Only stays the first word: a Local Only turn reads its own sentence and leaves its
         # own receipt, decided by its one check (which makes no name lookup for a cloud host).
-        _lo_forbidden, _lo_reason = _local_only_egress_forbidden(_SCOPE_CONTEXT.get() or {}, _url)
-        if _lo_forbidden:
-            _refuse_local_only(
-                current_effect_ledger(), _url, _lo_reason,
-                provider_id=provider_id, keyed_or_keyless=keyed_or_keyless, retry_of=retry_of,
-            )
+        _refuse_local_only_or_lookup(
+            current_effect_ledger(), _url, lookup=lookup,
+            provider_id=provider_id, keyed_or_keyless=keyed_or_keyless, retry_of=retry_of,
+        )
         raise refusal
     return _open_enforced(
         request,
@@ -584,7 +870,13 @@ def open_remote(
         no_proxy=no_proxy,
         redirect_policy=redirect_policy,
         pinned_addresses=pinned_addresses,
+        lookup=lookup,
     )
+
+
+#: Why the door refused a lookup: Web lookups (`system.allow_web_fallback`) is off. Local Only
+#: keeps its own denial, LOCAL_ONLY_EGRESS_DENIAL, which the door checks first.
+WEB_LOOKUPS_OFF_DENIAL = "web_lookups_off"
 
 
 #: The typed denial for a fetch attempt with no active ledger. Named once so
@@ -640,35 +932,84 @@ def _file_transport_fault(exc: BaseException, *, url: str, provider_id: str) -> 
         pass
 
 
-def _refuse_local_only(
-    ledger: Any, url: str, reason: str, *, provider_id: str = "", keyed_or_keyless: str = "",
-    retry_of: str = "",
+def _refuse_local_only_or_lookup(
+    ledger: Any, url: str, *, lookup: bool, provider_id: str = "", keyed_or_keyless: str = "", retry_of: str = ""
 ) -> None:
-    """Local Only's denial: one ``denied`` receipt carrying the host and nothing else from the
-    request, then the refusal. Always raises."""
-    from core.effect_gateway import (
-        DECISION_DENIED,
-        EFFECT_NETWORK_FETCH,
-        LIFECYCLE_DENIED,
-        EffectReceipt,
-    )
+    """Local Only, then (for a lookup) the Web lookups switch: each refusal leaves a record and raises."""
+    from core.effect_gateway import DECISION_DENIED, EFFECT_NETWORK_FETCH, LIFECYCLE_DENIED, EffectReceipt
 
-    ledger.open_effect(
-        EffectReceipt(
-            effect_class=EFFECT_NETWORK_FETCH,
-            decision=DECISION_DENIED,
-            lifecycle=LIFECYCLE_DENIED,
-            reason=reason,
-            host=_host_of(url),
-            provider_id=str(provider_id or ""),
-            keyed_or_keyless=str(keyed_or_keyless or ""),
-            mode=_active_mode_label(),
-            decided_by="remote_fetch_policy.local_only_egress",
-            recorded_at=_utcnow_iso(),
-        ),
-        retry_of=retry_of,
-    )
-    raise RemoteFetchRefusedError(reason)
+    _lo_forbidden, _lo_reason = _local_only_egress_forbidden(_SCOPE_CONTEXT.get() or {}, url, lookup=lookup)
+    if _lo_forbidden:
+        ledger.open_effect(
+            EffectReceipt(
+                effect_class=EFFECT_NETWORK_FETCH,
+                decision=DECISION_DENIED,
+                lifecycle=LIFECYCLE_DENIED,
+                reason=_lo_reason,
+                host=_host_of(url),
+                provider_id=str(provider_id or ""),
+                keyed_or_keyless=str(keyed_or_keyless or ""),
+                mode=_active_mode_label(),
+                decided_by="remote_fetch_policy.local_only_egress",
+                recorded_at=_utcnow_iso(),
+            ),
+            retry_of=retry_of,
+        )
+        raise RemoteFetchRefusedError(_lo_reason)
+    # The owner's "Block web search in Local Only" switch (Windows port, off by default): any fetch
+    # to a public address in a no-cloud turn (a lookup, a page fetch, a summarize-URL fallback, an
+    # attachment URL) is refused like the browser doors refuse it, as 0.7 Local Only refused it.
+    _switch_reason = local_only_web_refusal(url)
+    if _switch_reason is not None:
+        ledger.open_effect(
+            EffectReceipt(
+                effect_class=EFFECT_NETWORK_FETCH,
+                decision=DECISION_DENIED,
+                lifecycle=LIFECYCLE_DENIED,
+                reason=_switch_reason,
+                host=_host_of(url),
+                provider_id=str(provider_id or ""),
+                keyed_or_keyless=str(keyed_or_keyless or ""),
+                mode=_active_mode_label(),
+                decided_by="remote_fetch_policy.local_only_web_switch",
+                recorded_at=_utcnow_iso(),
+            ),
+            retry_of=retry_of,
+        )
+        raise RemoteFetchRefusedError(_switch_reason)
+    if lookup and not _web_lookups_switched_on():
+        ledger.open_effect(
+            EffectReceipt(
+                effect_class=EFFECT_NETWORK_FETCH,
+                decision=DECISION_DENIED,
+                lifecycle=LIFECYCLE_DENIED,
+                reason=WEB_LOOKUPS_OFF_DENIAL,
+                host=_host_of(url),
+                provider_id=str(provider_id or ""),
+                keyed_or_keyless=str(keyed_or_keyless or ""),
+                mode=_active_mode_label(),
+                decided_by="remote_fetch_policy.web_lookups_off",
+                recorded_at=_utcnow_iso(),
+            ),
+            retry_of=retry_of,
+        )
+        raise RemoteFetchRefusedError(WEB_LOOKUPS_OFF_DENIAL)
+
+
+def refuse_lookup_before_dns(url: str) -> None:
+    """For a lookup that resolves its target before the door (pinned public-only reads): refuse
+    under Local Only or with Web lookups off before any DNS query leaves the machine, with the
+    same record the door writes. Raises RemoteFetchRefusedError; returns when the lookup may run."""
+    from core.effect_gateway import current_effect_ledger
+
+    ledger = current_effect_ledger()
+    if ledger is None:
+        held, _reason = _local_only_egress_forbidden(_SCOPE_CONTEXT.get() or {}, str(url or ""), lookup=True)
+        if held or local_only_web_refusal(str(url or "")) is not None or not _web_lookups_switched_on():
+            raise RemoteFetchRefusedError(NO_ACTIVE_LEDGER_DENIAL)
+        # The door itself refuses a fetch no turn owns; the caller's target checks answer first.
+        return
+    _refuse_local_only_or_lookup(ledger, str(url or ""), lookup=True)
 
 
 def _open_enforced(
@@ -682,6 +1023,7 @@ def _open_enforced(
     no_proxy: bool = False,
     redirect_policy: str = "follow",
     pinned_addresses: tuple[str, ...] | None = None,
+    lookup: bool = False,
 ) -> Any:
     """The door's enforcement body: veto, gateway consult, lifecycle, open.
 
@@ -749,12 +1091,9 @@ def _open_enforced(
     # LOCAL ONLY — zero public egress, checked before anything else this door does.
     # The receipt carries the HOST and nothing else from the request: evidence
     # without transmission.
-    _lo_forbidden, _lo_reason = _local_only_egress_forbidden(_SCOPE_CONTEXT.get() or {}, url)
-    if _lo_forbidden:
-        _refuse_local_only(
-            ledger, url, _lo_reason,
-            provider_id=provider_id, keyed_or_keyless=keyed_or_keyless, retry_of=retry_of,
-        )
+    _refuse_local_only_or_lookup(
+        ledger, url, lookup=lookup, provider_id=provider_id, keyed_or_keyless=keyed_or_keyless, retry_of=retry_of
+    )
     if remote_fetch_forbidden():
         ledger.open_effect(
             EffectReceipt(
@@ -790,6 +1129,32 @@ def _open_enforced(
             retry_of=retry_of,
         )
         raise RemoteFetchRefusedError(f"network fetch denied by the permission gateway: {_m5_reason}")
+    # PRIVATE WEB -- when the person chose Tor or their VPN, a request that cannot go that way
+    # does not go at all. Checked after every other denial (a turn that may not fetch says so
+    # first) and before the effect is authorized, so the refusal is a recorded denial with no
+    # socket behind it.
+    from core import private_web
+
+    _route = private_web.current_route()
+    _goes_out = not private_web.url_stays_local(url)
+    _route_problem = private_web.route_problem(_route) if _goes_out else None
+    if _route_problem:
+        ledger.open_effect(
+            EffectReceipt(
+                effect_class=EFFECT_NETWORK_FETCH,
+                decision=DECISION_DENIED,
+                lifecycle=LIFECYCLE_DENIED,
+                reason=_route_problem,
+                host=_host_of(url),
+                provider_id=str(provider_id or ""),
+                keyed_or_keyless=str(keyed_or_keyless or ""),
+                mode=_active_mode_label(),
+                decided_by="private_web.route",
+                recorded_at=_utcnow_iso(),
+            ),
+            retry_of=retry_of,
+        )
+        raise PrivateWebDownError(_route_problem)
     from core.effect_budget import EffectBudgetRefusedError
 
     try:
@@ -820,9 +1185,16 @@ def _open_enforced(
         context = _windows_fetch_tls_context()
     effect.begin_attempt()
     try:
-        if pinned_addresses is not None:
-            if redirect_policy != "refuse":
-                raise ValueError("Pinned addresses require per-hop redirect validation")
+        if pinned_addresses is not None and redirect_policy != "refuse":
+            raise ValueError("Pinned addresses require per-hop redirect validation")
+        if _route.uses_socks and _goes_out:
+            # Through Tor or the WireGuard tunnel, by name. Pinned addresses are not used: the
+            # name is resolved at the far end, and the far end cannot reach this machine's
+            # private network, which is what pinning protected against.
+            response = _private_route_opener(
+                _route, context=context, refuse_redirects=redirect_policy == "refuse"
+            ).open(request, timeout=timeout)
+        elif pinned_addresses is not None:
             response = _no_redirect_opener(pinned_addresses=pinned_addresses, context=context).open(request, timeout=timeout)
         elif redirect_policy == "refuse":
             # Origin-pinned callers (the wallet's outbound confinement) take each redirect
@@ -851,6 +1223,37 @@ def _open_enforced(
         raise
     effect.succeed(status=getattr(response, "status", None))
     return response
+
+
+def _refuse_redirect_handler() -> Any:
+    import urllib.error
+    import urllib.request
+
+    class _RefuseRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            fp.close()
+            raise urllib.error.HTTPError(req.full_url, code, f"redirect_refused:{newurl}", headers, fp)
+
+    return _RefuseRedirectHandler()
+
+
+def _private_route_opener(route: Any, *, context: Any = None, refuse_redirects: bool = False) -> Any:
+    """An opener whose only way out is the Private web route. No proxy variables are read
+    (the route IS the proxy), and a followed redirect goes through the same route."""
+    import urllib.request
+
+    from core import private_web
+
+    isolation = ""
+    with contextlib.suppress(Exception):
+        from core.faults.recorder import identity_from_context
+
+        isolation = private_web.isolation_key(identity_from_context(_SCOPE_CONTEXT.get())[1])
+    handlers: list[Any] = [urllib.request.ProxyHandler({})]
+    if refuse_redirects:
+        handlers.append(_refuse_redirect_handler())
+    handlers.extend(private_web.socks_http_handlers(route, context=context, isolation=isolation or "vool"))
+    return urllib.request.build_opener(*handlers)
 
 
 _NO_REDIRECT_OPENER: Any = None
@@ -973,6 +1376,7 @@ def open_remote_url(
     no_proxy: bool = False,
     credential_headers: tuple[str, ...] | None = None,
     redirect_policy: str = "follow",
+    lookup: bool = False,
 ) -> Any:
     """Same ONE door, convenience form: build the urllib Request here so a
     caller with `(method, url, body, headers)` needs no raw urlopen/requests
@@ -1011,6 +1415,7 @@ def open_remote_url(
             keyed_or_keyless=keyed_or_keyless,
             no_proxy=no_proxy,
             redirect_policy=redirect_policy,
+            lookup=lookup,
         )
 
     if credential_headers is None:
@@ -1264,6 +1669,13 @@ def remote_fetch_policy_scope(source_context: dict[str, Any] | None) -> Iterator
     )
 
     effect_ledger = open_effect_receipt_scope(source_context)
+    # A scope opened inside a turn under a skill's egress lock, or for a context that carries it,
+    # keeps the lock on its own ledger (core.turn_prohibitions.freeze_skill_egress_lock).
+    from core.effect_gateway import EFFECT_NETWORK_FETCH
+    from core.turn_prohibitions import REASON_SKILL_EGRESS_LOCK, skill_egress_locked
+
+    if skill_egress_locked(source_context):
+        effect_ledger.deny_for_rest_of_turn(EFFECT_NETWORK_FETCH, REASON_SKILL_EGRESS_LOCK)
     forbidden_token = None
     if explicit_remote_fetch_disabled(source_context):
         forbidden_token = _REMOTE_FETCH_FORBIDDEN.set(True)
@@ -1297,7 +1709,14 @@ __all__ = [
     "LOCAL_ONLY_WEB_BLOCKED_DENIAL",
     "LOCAL_ONLY_WEB_SWITCH",
     "LOCAL_ONLY_WEB_UNKNOWN_DENIAL",
+    "MACHINE_OFFLINE_LOOKUP_TEXT",
     "NO_ACTIVE_LEDGER_DENIAL",
+    "OFFLINE_LOOKUP_TEXT",
+    "WEB_FORCED_OFF_LOOKUP_TEXT",
+    "WEB_FORCED_OFF_TEXT",
+    "WEB_LOOKUPS_OFF_DENIAL",
+    "WEB_OFF_LOOKUP_TEXT",
+    "WINDOWS_LOCAL_ONLY_EGRESS_DENIAL",
     "CredentialRedirectRefusedError",
     "RemoteFetchRefusedError",
     "browser_navigation_refusal",
@@ -1308,10 +1727,14 @@ __all__ = [
     "local_only_web_block_reason",
     "local_only_web_block_setting",
     "local_only_web_refusal",
+    "lookup_unavailable_reason",
     "note_remote_fetch_attempt",
+    "offline_refuses",
+    "offline_turn_active",
     "open_keyed_request",
     "open_remote",
     "open_remote_url",
+    "refuse_lookup_before_dns",
     "remote_fetch_allowed_by_context",
     "remote_fetch_attempt_count",
     "remote_fetch_attempts",
@@ -1321,4 +1744,5 @@ __all__ = [
     "remote_fetch_scope_active",
     "remote_fetch_turn_scope",
     "remote_fetch_veto",
+    "web_unavailable_reason",
 ]

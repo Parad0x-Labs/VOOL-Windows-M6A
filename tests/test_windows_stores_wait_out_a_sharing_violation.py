@@ -88,7 +88,10 @@ def test_usage_meter_read_waits_out_a_held_file(home, monkeypatch) -> None:
 
 
 def test_usage_meter_that_stays_unreadable_refuses_and_keeps_its_counts(home, monkeypatch) -> None:
-    """A read that is still refused is not "nothing used today": the cap holds and nothing is overwritten."""
+    """A read that is still refused is not "nothing used today": the cap holds and nothing is overwritten.
+
+    Since Mac 0.8.0 the counter is changed only under its cross-process lock, which refuses an unreadable
+    store with ``QuotaUnavailable`` (nothing admitted, nothing released, nothing written)."""
     usage_quota = _quota(monkeypatch)
     for _ in range(3):
         usage_quota.consume_quota("x.post", tier="free", today="2026-11-13")
@@ -96,9 +99,12 @@ def test_usage_meter_that_stays_unreadable_refuses_and_keeps_its_counts(home, mo
     before = usage_quota._usage_path().read_bytes()
     held = _Held(monkeypatch, usage_quota._usage_path().name, reads=10_000)
     assert usage_quota.check_quota("x.post", tier="free", today="2026-11-13").allowed is False
-    assert usage_quota.consume_quota("x.post", tier="free", today="2026-11-13").allowed is False
-    assert usage_quota.consume_quota("other", tier="free", today="2026-11-13").allowed is False
-    usage_quota.release_quota("other", today="2026-11-13")
+    with pytest.raises(usage_quota.QuotaUnavailable):
+        usage_quota.consume_quota("x.post", tier="free", today="2026-11-13")
+    with pytest.raises(usage_quota.QuotaUnavailable):
+        usage_quota.consume_quota("other", tier="free", today="2026-11-13")
+    with pytest.raises(usage_quota.QuotaUnavailable):
+        usage_quota.release_quota("other", today="2026-11-13")
     assert usage_quota.store_readable() is False
     held.reads = 0  # the other process lets go
     assert usage_quota._usage_path().read_bytes() == before

@@ -64,15 +64,19 @@ class ModelRegistry:
         # An Ollama cloud model never leaves this seam either, whatever an earlier build or a
         # hand edit persisted (core.ollama_cloud_models): nothing can list, route to, certify or
         # prewarm one.
-        return without_ollama_cloud_manifests(filter_local_manifests_for_policy(
+        from core.plugin_providers import filter_manifests
+
+        return without_ollama_cloud_manifests(filter_manifests(filter_local_manifests_for_policy(
             list_provider_manifests(enabled_only=enabled_only, limit=limit)
-        ))
+        )))
 
     def get_manifest(self, provider_name: str, model_name: str) -> ModelProviderManifest | None:
+        from core.plugin_providers import filter_manifests
+
         manifest = get_provider_manifest(provider_name, model_name)
         if manifest is not None and manifest_is_ollama_cloud(manifest):
             return None
-        return manifest
+        return next(iter(filter_manifests([manifest])), None) if manifest else None
 
     def startup_warnings(self) -> list[str]:
         warnings: list[str] = []
@@ -190,10 +194,6 @@ class ModelRegistry:
             return OptionalTransformersAdapter(manifest)
         if adapter_type == "peft_lora_adapter":
             return PeftLoRAAdapter(manifest)
-        if adapter_type == "usepod":
-            from adapters.usepod_adapter import UsePodAdapter
-
-            return UsePodAdapter(manifest)
         raise ValueError(f"Unsupported adapter_type: {adapter_type}")
 
     def _warnings_for_manifest(self, manifest: ModelProviderManifest) -> list[str]:

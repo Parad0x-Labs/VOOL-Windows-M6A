@@ -41,7 +41,10 @@ def test_a_pair_trades_a_packet_under_the_windows_rules(windows, tmp_path) -> No
         selected.write_bytes(os.urandom(193))
         a.send_packet(sid, "The cobalt parcel contains six samples.", selected)
         assert b.poll() == ["received", "received"]
-        assert (b.root / sid / "selected.bin").read_bytes() == selected.read_bytes()
+        # Mac 0.8 seals the received file at rest: it opens through the drop, and the copy on disk
+        # is not the plain file.
+        assert b.file_bytes(sid) == ("selected.txt", selected.read_bytes())
+        assert selected.read_bytes() not in (b.root / sid / "selected.bin").read_bytes()
         key = b.root / "crypto" / "vault.key"
         assert key.stat().st_size == 32 and owner_only.verify_owner_only(key).ok
         for path in (b.root, b.root / "crypto", b.root / "drops.db", b.root / "actor.lock", relay):

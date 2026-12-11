@@ -183,7 +183,27 @@ class WebOptInPolicyTests(unittest.TestCase):
                     open_remote(
                         urllib.request.Request("https://duckduckgo.com/html/?q=x"), timeout=1.0
                     )
-            self.assertIn("local only", str(caught.exception).lower())
+            # Mac 0.8: machine-wide Local Only is Offline, and the door says so. On Windows the
+            # machine-wide setting keeps its own refusal (the "Block web search in Local Only" switch
+            # Jesse kept for 0.8, 9 Dec); the fetch is refused the same way, only the words differ.
+            from core import windows_write_gate
+            from core.remote_fetch_policy import (
+                LOCAL_ONLY_EGRESS_DENIAL_WEB_BLOCKED,
+                LOCAL_ONLY_EGRESS_DENIAL_WEB_UNKNOWN,
+                WINDOWS_LOCAL_ONLY_EGRESS_DENIAL,
+            )
+
+            if windows_write_gate.active():
+                self.assertIn(
+                    str(caught.exception),
+                    {
+                        WINDOWS_LOCAL_ONLY_EGRESS_DENIAL,
+                        LOCAL_ONLY_EGRESS_DENIAL_WEB_BLOCKED,
+                        LOCAL_ONLY_EGRESS_DENIAL_WEB_UNKNOWN,
+                    },
+                )
+            else:
+                self.assertIn("offline", str(caught.exception).lower())
 
     def test_the_enable_web_env_still_works_outside_local_only(self) -> None:
         """The law narrows Local Only only. An ordinary profile is untouched."""

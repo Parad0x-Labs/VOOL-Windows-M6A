@@ -25,7 +25,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import shutil
+import stat
+import struct
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,6 +40,7 @@ from . import _sandbox
 from ._limits import (
     MAX_VIDEO_DURATION_S,
     MAX_VIDEO_FRAMES,
+    SUBPROCESS_MAX_OUTPUT_BYTES,
     SUBPROCESS_TIMEOUT_S,
     VIDEO_FRAME_MAX_EDGE,
     VIDEO_SWEEP_FRAMES,
@@ -64,13 +69,49 @@ VIDEO_TYPES: dict[str, tuple[str, ...]] = {
 _EXTENSION_TO_TYPE = {ext: media for media, exts in VIDEO_TYPES.items() for ext in exts}
 
 
+_CPU_TYPES = {0x0100000C: "arm64", 0x01000007: "x86_64"}
+
+
+def macho_archs(path: str) -> set[str] | None:
+    """The CPU slices of a Mach-O file, or None when the file is not Mach-O (a script, say)."""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(4096)
+    except OSError:
+        return None
+    if len(head) < 8:
+        return None
+    magic = struct.unpack_from(">I", head, 0)[0]
+    if magic in (0xCAFEBABE, 0xCAFEBABF):  # fat (universal) header, always big-endian
+        wide = magic == 0xCAFEBABF
+        count, size = struct.unpack_from(">I", head, 4)[0], 32 if wide else 20
+        if count > 64 or 8 + count * size > len(head):
+            return None  # 0xcafebabe is also a Java class file; not a plausible fat header
+        types = [struct.unpack_from(">i", head, 8 + i * size)[0] & 0xFFFFFFFF for i in range(count)]
+        return {_CPU_TYPES.get(t, hex(t)) for t in types}
+    for order in (">", "<"):
+        if struct.unpack_from(order + "I", head, 0)[0] in (0xFEEDFACE, 0xFEEDFACF):
+            cputype = struct.unpack_from(order + "i", head, 4)[0] & 0xFFFFFFFF
+            return {_CPU_TYPES.get(cputype, hex(cputype))}
+    return None
+
+
+def _runs_natively(path: str) -> bool:
+    """On Apple Silicon, an x86_64-only tool would run under Rosetta, and macOS would then report VOOL
+    as an Intel app. /usr/local/bin is Intel Homebrew's prefix, so its ffmpeg is often exactly that."""
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        return True
+    archs = macho_archs(os.path.realpath(path))
+    return archs is None or "arm64" in archs
+
+
 def _which(candidates: tuple[str, ...]) -> str:
     for path in candidates:
         # On Windows these POSIX candidates would resolve under a plantable C:\opt or C:\usr.
-        if posix_tools.executable(path):
+        if posix_tools.executable(path) and _runs_natively(path):
             return path
     found = shutil.which(os.path.basename(candidates[0]))
-    return found if found and os.path.isabs(found) else ""
+    return found if found and os.path.isabs(found) and _runs_natively(found) else ""
 
 
 def ffmpeg_path() -> str:
@@ -118,7 +159,7 @@ def _require_tools() -> tuple[str, str]:
     ffmpeg, ffprobe = ffmpeg_path(), ffprobe_path()
     if not ffmpeg or not ffprobe:
         raise ReaderUnavailable(
-            "This machine has no video decoder, so the video was not read.",
+            "This computer is missing what VOOL needs to read videos, so the video was not read.",
             code="video_decoder_unavailable",
             remediation="Install ffmpeg to enable reading video attachments.",
             fmt="video",
@@ -176,6 +217,24 @@ def probe(data: bytes) -> dict[str, Any]:
     }
 
 
+def _read_decoder_output(path: Path) -> bytes:
+    """A file the decoder wrote, read by THIS process -- so never through a link the decoder made.
+
+    The decoder owns the scratch directory. A hijacked one can leave a symlink where its frame
+    should be, pointing at a file it could never read itself (measured 2026-10-29: ~/.ssh/id_rsa
+    came back as a frame). Only a plain file, opened without following links, is a frame.
+    """
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return b""
+    with os.fdopen(handle, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > SUBPROCESS_MAX_OUTPUT_BYTES:
+            return b""
+        return stream.read()
+
+
 def _extract_frames(source: Path, timestamps: list[float], *, scratch: Path, max_edge: int) -> list[Frame]:
     """One decode per timestamp, seeking to it. Input-seeking makes a 40-minute file as cheap as
     a 40-second one, which is what makes a targeted second pass affordable at all."""
@@ -194,10 +253,11 @@ def _extract_frames(source: Path, timestamps: list[float], *, scratch: Path, max
             scratch=scratch,
             fmt="video",
         )
-        if result.returncode != 0 or not out.exists() or out.stat().st_size == 0:
-            continue
-        frames.append(Frame(timestamp=when, png=out.read_bytes(), locator=f"t={_timestamp(when)}"))
+        png = _read_decoder_output(out) if result.returncode == 0 else b""
         out.unlink(missing_ok=True)
+        if not png:
+            continue
+        frames.append(Frame(timestamp=when, png=png, locator=f"t={_timestamp(when)}"))
     return frames
 
 

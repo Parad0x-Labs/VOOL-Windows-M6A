@@ -19,6 +19,7 @@ run), so the probe would claim the turn if it were asked.
 from __future__ import annotations
 
 import itertools
+import re
 from types import SimpleNamespace
 from typing import Any
 
@@ -31,6 +32,18 @@ from tests.test_windows_run_in_folder_served_end_to_end import _Chat, chat, mach
 
 ASK = "what is my test animal?"
 NOT_REMEMBERED = _unremembered_subject_line("test animal")
+# Mac 0.8.0 answers an unremembered fact from its cross-chat recall, which names how many chats it looked
+# through. That count grows with every new chat the row opens, so replies are compared with it blanked.
+NOT_SAVED_ANYWHERE = (
+    "I don't have that saved, and I looked through your other chats and projects (N chats) without finding it. "
+    "If you tell me, I'll remember it for every chat."
+)
+_CHAT_COUNT = re.compile(r"\(\d+ chats?(?: or \d+ projects?)?\)")
+
+
+def _not_remembered(reply: str) -> bool:
+    """Whether the reply is a "nothing remembered" answer: the memory lane's own line or Mac 0.8's recall line."""
+    return reply == NOT_REMEMBERED or _CHAT_COUNT.sub("(N chats)", reply) == NOT_SAVED_ANYWHERE
 AMBIGUOUS = (
     '{"ambiguous": true, "referents": ["test animal"], '
     '"clarification": "Which specific test animal are you referring to?"}'
@@ -82,7 +95,8 @@ def test_a_new_chat_says_not_remembered_every_time_with_a_probe_that_would_ask_b
         session = _new_chat(chat, machine)
         replies.append(session.say(ASK, turn_id=f"row1-{run}"))
         assert session.model_rounds == 0, replies[-1]
-    assert replies == [NOT_REMEMBERED] * 5, replies
+    assert all(_not_remembered(reply) for reply in replies), replies
+    assert len({_CHAT_COUNT.sub("(N chats)", reply) for reply in replies}) == 1, replies
     assert probe["calls"] == [], "the ambiguity probe was asked about a memory question"
 
 
@@ -90,7 +104,8 @@ def test_the_reply_does_not_follow_the_probe_verdict(machine, chat, probe) -> No
     """The three verdicts the probe gave in the field (ambiguous, not ambiguous, timed out) give one reply."""
     probe["replies"] = itertools.cycle([AMBIGUOUS, NOT_AMBIGUOUS, _raise])
     replies = [_new_chat(chat, machine).say(ASK, turn_id=f"row1-v{run}") for run in range(6)]
-    assert set(replies) == {NOT_REMEMBERED}, replies
+    assert all(_not_remembered(reply) for reply in replies), replies
+    assert len({_CHAT_COUNT.sub("(N chats)", reply) for reply in replies}) == 1, replies
     assert probe["calls"] == []
 
 
@@ -117,7 +132,7 @@ def test_a_remembered_test_animal_is_recalled(machine, chat, probe, monkeypatch)
     monkeypatch.setattr(session.agent.memory_router, "resolve_tool_intent", model_reading_its_context)
     monkeypatch.setattr(session.agent.memory_router, "resolve", model_reading_its_context)
     asked = session.say(ASK, turn_id="row1-recall")
-    assert asked != NOT_REMEMBERED, asked
+    assert not _not_remembered(asked), asked
     assert "Which specific test animal" not in asked, asked
     assert "otter" in asked.lower(), asked
     assert probe["calls"] == []
@@ -150,6 +165,11 @@ def test_other_questions_keep_their_eligibility_on_windows(monkeypatch: pytest.M
 
 
 def test_off_windows_the_gate_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mac 0.8.0's own gate leaves the memory shape to the memory lane on every host; the Windows-only walls
+    (here the online-status one) still stay off Windows."""
     monkeypatch.setattr(gate, "_IS_WINDOWS", False)
-    assert single_plain_know_question(ASK)
+    assert not single_plain_know_question(ASK)
+    assert single_plain_know_question("are you online?")
+    monkeypatch.setattr(gate, "_IS_WINDOWS", True)
+    assert not single_plain_know_question("are you online?")
 

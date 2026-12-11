@@ -4,6 +4,10 @@ Every VoolMemory open runs `_migrate`, whose two FTS backfill checks were a corr
 whose id column is UNINDEXED: 1.15 s at 4,000 occurrences, 4.2 s at 8,000, and a turn opens the store about 200 times
 (Steve's 2.5 to 6 minute send turns). On Windows they are `id IS NULL OR id NOT IN (SELECT id ... WHERE id IS NOT
 NULL)`, which reads the id list once. The rows backfilled must be exactly the old ones, NULL and duplicate ids included.
+
+0.8 (step 3): Mac 0.8 reads each id list once and backfills by set difference on every platform, so Windows takes
+Mac's query. Ids compare as text (an FTS integer 5 matches node '5') and a NULL id is never backfilled (the 0.7.5
+query added it again on every open). The rows below are Mac 0.8's, and no backfill check is correlated anywhere.
 """
 
 from __future__ import annotations
@@ -120,13 +124,10 @@ def test_windows_backfills_the_missing_and_null_rows_and_nothing_else(tmp_path, 
             rest.remove(row)
         return sorted(rest, key=repr)
 
-    # n3, n4, the NULL node and text '5' (an FTS integer 5 is not the same id, in either query); n1 and n2 are present.
-    # A NULL id never matches, so it is backfilled on every open, as the shipped query always did.
-    assert sorted({row[2] for row in added(before_memory, after_memory)}) == ["delta", "five", "gamma", "null node"]
-    # o2, o3, the NULL occurrence and text '7'; not o4 (empty body), o5 (not active), o1 and o8 (present)
-    assert sorted({row[2] for row in added(before_source, after_source)}) == [
-        "null occurrence", "second", "seven", "third",
-    ]
+    # n3 and n4 (Mac 0.8): n1 and n2 are present, text '5' matches the FTS integer 5, and a NULL id is never backfilled.
+    assert sorted({row[2] for row in added(before_memory, after_memory)}) == ["delta", "gamma"]
+    # o2 and o3; not o4 (empty body), o5 (not active), o1 and o8 (present), text '7' (matches 7) or the NULL occurrence
+    assert sorted({row[2] for row in added(before_source, after_source)}) == ["second", "third"]
 
 
 def test_windows_an_open_after_a_forget_left_an_fts_row_missing_still_backfills_it(tmp_path, monkeypatch) -> None:
@@ -150,7 +151,7 @@ def _backfill_statements(store: VoolMemory) -> list[str]:
     return [sql for sql in seen if sql.lstrip().upper().startswith("SELECT") and "_fts" in sql]
 
 
-@pytest.mark.parametrize(("windows", "correlated"), [(True, False), (False, True)], ids=["windows", "off-windows"])
+@pytest.mark.parametrize(("windows", "correlated"), [(True, False), (False, False)], ids=["windows", "off-windows"])
 def test_the_backfill_check_reads_the_fts_ids_once_on_windows(tmp_path, monkeypatch, windows, correlated) -> None:
     monkeypatch.setattr(gate, "_IS_WINDOWS", windows)
     store = _store(tmp_path)

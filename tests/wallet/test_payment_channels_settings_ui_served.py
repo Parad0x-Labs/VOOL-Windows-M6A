@@ -48,12 +48,20 @@ def _channels(base: str) -> dict[str, dict]:
 
 def _open_channels(page, base: str) -> None:
     page.goto(f"{base}/settings#wallet", wait_until="networkidle")
+    # payment channels sit under Developer options; a same-page visit keeps it open, so open it only when it is closed
+    if not page.locator("#vwCxChannelsFold").evaluate("d => d.open"):
+        page.locator("#vwCxChannelsFold > summary").click()
     page.wait_for_selector("#vwCxChannels #vwCh_x402", state="visible", timeout=20000)
 
 
 def _switch(page, channel_id: str, on: bool, label: str) -> None:
     box = f"#vwCh_{channel_id}"
     page.check(box) if on else page.uncheck(box)
+    if on:
+        # Turning a channel on loosens what can be paid, so it asks for the wallet PIN first (off never asks).
+        page.wait_for_selector("#vwOwnerProof #vwOwnerProofSecret", state="visible", timeout=20000)
+        page.fill("#vwOwnerProofSecret", PIN)
+        page.click("#vwOwnerProofOk")
     said = f"{label} is on." if on else f"{label} is off: nothing is paid through it."
     page.wait_for_function(
         "([row, said]) => { const r = document.querySelector(row); const m = r && r.parentElement.querySelector('.vw-msg');"

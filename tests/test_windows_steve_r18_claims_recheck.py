@@ -165,11 +165,16 @@ def test_the_7z_refusal_on_windows_does_not_mention_macos(machine, chat, jobs, m
 
 
 def test_off_windows_the_confinement_reason_keeps_its_words(monkeypatch) -> None:
-    from core.artifact_readers import _sandbox
+    from core.artifact_readers import _landlock, _sandbox
 
+    # Mac 0.8.0's Linux words, for a Linux with neither of its sandboxes (no bubblewrap, no Landlock).
     monkeypatch.setattr(platform, "system", lambda: "Linux")
+    monkeypatch.setattr(_sandbox, "_linux_backend", lambda: "")
+    monkeypatch.setattr(_sandbox, "_bwrap", lambda: "")
+    monkeypatch.setattr(_landlock, "abi_version", lambda: 0)
     assert _sandbox.confinement_unavailable_reason() == (
-        "process confinement for untrusted decoders is implemented for macOS only; this host is Linux"
+        "the Linux sandbox (bubblewrap) is not installed on this computer, and this kernel has no Landlock "
+        "sandbox VOOL can use (it needs Linux 6.2 or newer with Landlock on)"
     )
 
 

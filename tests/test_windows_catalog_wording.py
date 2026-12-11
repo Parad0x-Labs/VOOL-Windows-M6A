@@ -30,6 +30,16 @@ MAC_KEYS = (
     "settings.row.notifications_panel.help",
     "settings.row.calendar_accounts_panel.help",
 )
+#: Keys whose Mac text Mac 0.8.0 itself rewrote to "this computer": the ``.windows`` sibling is still shipped and still
+#: asked for on Windows, and still names no Mac, but it may now read the same as the Mac text.
+NEUTRAL_SINCE_080 = frozenset((
+    "setup.caption.thinking",
+    "setup.status.saved_thinking",
+    "setup.step.name.sentence",
+    "setup.step.thinking.sentence",
+    "setup.thinking.local_title",
+    "setup.thinking.online_sub",
+))
 #: The keys the setup page's own script asks for (the others reach it through the step model and captions).
 SETUP_SCRIPT_KEYS = (
     "setup.thinking.local_title",
@@ -73,7 +83,7 @@ def test_every_catalog_carries_a_windows_text_for_each_mac_text(tag) -> None:
     messages = _messages(tag)
     missing = [f"{key}.windows" for key in MAC_KEYS if f"{key}.windows" not in messages]
     assert not missing, f"{tag}: no Windows text for {missing}"
-    same = [key for key in MAC_KEYS if messages[f"{key}.windows"] == messages[key]]
+    same = [key for key in MAC_KEYS if key not in NEUTRAL_SINCE_080 and messages[f"{key}.windows"] == messages[key]]
     assert not same, f"{tag}: the Windows text repeats the Mac text for {same}"
     still_mac = [key for key in MAC_KEYS if "Mac" in messages[f"{key}.windows"] or "⌘" in messages[f"{key}.windows"]]
     assert not still_mac, f"{tag}: a Windows text still names a Mac: {still_mac}"
@@ -85,7 +95,8 @@ def test_windows_setup_and_settings_show_the_windows_text(monkeypatch, tag) -> N
     shown = _as_host(monkeypatch, "win32", lambda: _shown(tag))
     for key, text in shown.items():
         assert text == messages[f"{key}.windows"], f"{tag}: Windows shows {text!r} for {key}"
-        assert text != messages[key]
+        if key not in NEUTRAL_SINCE_080:
+            assert text != messages[key]
 
 
 @pytest.mark.parametrize("tag", LOCALES)
@@ -107,9 +118,10 @@ def test_the_windows_setup_script_asks_for_the_windows_keys(monkeypatch) -> None
         assert f"T('{key}.windows', '{english[key + '.windows']}')".replace("\\", "\\\\") in windows
         # 0.7.2: a Mac page asks through PC(), which keeps the Mac key on a Mac.
         assert f"T(PC('{key}')," in mac and f"T('{key}.windows'," not in mac
-    # The folder step's example path: a Windows page is served the Windows path and its Windows help key.
+    # The folder step's example path: a Windows page is served the Windows path. Mac 0.8.0 dropped the typed-path
+    # help line, so neither help key is asked for, and the Mac one (a ~/ path) never is on Windows.
     assert "path.placeholder = 'C:\\\\Users\\\\you\\\\Documents';" in windows
-    assert "T('setup.folder.type_help.windows'," in windows and "T('setup.folder.type_help'," not in windows
+    assert "T('setup.folder.type_help'," not in windows and "T('setup.folder.type_help.windows'," not in windows
     assert "On my Mac" not in windows.split('<script id="vool-i18n">')[0]
 
 

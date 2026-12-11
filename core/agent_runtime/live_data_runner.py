@@ -33,27 +33,67 @@ WEB_LOOKUPS_OFF = "Web lookups is off, so nothing was fetched"
 
 
 def _web_lookups_off(subtask: LiveDataSubtask) -> SubtaskOutcome | None:
-    """A FAILED outcome, before any network attempt, when Web lookups is off; None when it is on.
+    """On Windows, a FAILED outcome, before any network attempt, when Web lookups is off; None when it is on, and
+    always None off Windows, where Mac 0.8.0's `_web_switch_refusal` alone decides.
 
     Every caller reaches the network through the three runners below (the typed live-data plan and the
     conductor's weather, market and water nodes), so the switch is consulted here, at the fetch boundary.
     Measured on Steve, 14 Nov 2026 (0.7.2 at 0360e41e): with Web lookups off, a price question went to
     CoinGecko through this runner. A policy that cannot be read counts as off.
     """
-    from core import policy_engine
+    from core import policy_engine, windows_write_gate
 
-    if policy_engine.web_lookups_allowed():
+    if not windows_write_gate.active() or policy_engine.web_lookups_allowed():
         return None
     return SubtaskOutcome(subtask=subtask, state=SubtaskLifecycle.FAILED, failure_reason=WEB_LOOKUPS_OFF)
 
+
+def _failure_reason(exc: BaseException) -> str:
+    """The reason a subtask failed, as it is shown in the answer's table. A lookup the door refused
+    because Web lookups is off (or Local Only binds) reads as that, in plain words, never as the
+    refusal's code: the retry lane showed "RemoteFetchRefusedError: web_lookups_off"."""
+    from core.agent_runtime.fast_live_info_runtime_results import refusal_reason_text
+    from core.remote_fetch_policy import RemoteFetchRefusedError
+
+    if isinstance(exc, RemoteFetchRefusedError):
+        plain = refusal_reason_text(exc)
+        if plain:
+            return plain
+    return f"{type(exc).__name__}: {exc}"[:200]
 
 def _now() -> tuple[float, str]:
     """(monotonic seconds, wall-clock ISO string) captured together, for the same instant."""
     return time.monotonic(), datetime.now(timezone.utc).isoformat()
 
 
+def _web_switch_refusal(subtask: LiveDataSubtask) -> SubtaskOutcome | None:
+    """A FAILED outcome when the Web lookups switch is off, before any fetch; else None.
+
+    Owner decision 2026-11-12: with Web lookups off nothing goes online, live weather and prices
+    included. Every live-data runner (the typed lane's and the conductor's, which share these
+    functions) asks here first, so no road reaches a provider with the switch off. A turn kept
+    off the network by Offline or by "keep everything on this computer" is refused by the fetch
+    door itself, which records the denial; this only adds the switch.
+    """
+    try:
+        from core import policy_engine
+        from core.remote_fetch_policy import local_only_active
+
+        if local_only_active() or policy_engine.allow_web_fallback():
+            return None
+    except Exception:
+        pass
+    else:
+        from core.remote_fetch_policy import WEB_OFF_TEXT
+
+        return SubtaskOutcome(
+            subtask=subtask, state=SubtaskLifecycle.FAILED, failure_reason=WEB_OFF_TEXT[:200]
+        )
+    return None
+
+
 def _run_market_subtask(subtask: LiveDataSubtask, *, timeout_s: float) -> SubtaskOutcome:
-    refused = _web_lookups_off(subtask)
+    refused = _web_lookups_off(subtask) or _web_switch_refusal(subtask)
     if refused is not None:
         return refused
     from tools.web.web_research import _MARKET_QUOTE_TARGETS, _crypto_price_fallback_multi, _market_quote_fallback_multi
@@ -74,7 +114,7 @@ def _run_market_subtask(subtask: LiveDataSubtask, *, timeout_s: float) -> Subtas
             quotes = _market_quote_fallback_multi("", [target], timeout_s=timeout_s)
     except Exception as exc:
         return SubtaskOutcome(
-            subtask=subtask, state=SubtaskLifecycle.FAILED, failure_reason=f"{type(exc).__name__}: {exc}"[:200]
+            subtask=subtask, state=SubtaskLifecycle.FAILED, failure_reason=_failure_reason(exc)
         )
     if not quotes:
         return SubtaskOutcome(subtask=subtask, state=SubtaskLifecycle.FAILED, failure_reason="no quote returned")
@@ -100,7 +140,7 @@ def _run_market_subtask(subtask: LiveDataSubtask, *, timeout_s: float) -> Subtas
 
 
 def _run_weather_subtask(subtask: LiveDataSubtask, *, timeout_s: float) -> SubtaskOutcome:
-    refused = _web_lookups_off(subtask)
+    refused = _web_lookups_off(subtask) or _web_switch_refusal(subtask)
     if refused is not None:
         return refused
     from tools.web.web_research import _is_plausible_weather_location, structured_weather_lookup
@@ -138,7 +178,7 @@ def _run_weather_subtask(subtask: LiveDataSubtask, *, timeout_s: float) -> Subta
         result = structured_weather_lookup(location, timeout_s=timeout_s)
     except Exception as exc:
         return SubtaskOutcome(
-            subtask=subtask, state=SubtaskLifecycle.FAILED, failure_reason=f"{type(exc).__name__}: {exc}"[:200]
+            subtask=subtask, state=SubtaskLifecycle.FAILED, failure_reason=_failure_reason(exc)
         )
     if result is None:
         return SubtaskOutcome(subtask=subtask, state=SubtaskLifecycle.FAILED, failure_reason="no observation returned")
@@ -163,7 +203,7 @@ def _run_water_subtask(subtask: LiveDataSubtask, *, timeout_s: float) -> Subtask
     """One sea/water-temperature observation. None from the fetcher is an honest
     failure (unresolved place, provider down, no reading for that point) — never
     a fallback number and never prose."""
-    refused = _web_lookups_off(subtask)
+    refused = _web_lookups_off(subtask) or _web_switch_refusal(subtask)
     if refused is not None:
         return refused
     from core.fresh_data.water_temperature import water_temperature_lookup
@@ -175,7 +215,7 @@ def _run_water_subtask(subtask: LiveDataSubtask, *, timeout_s: float) -> Subtask
         return SubtaskOutcome(
             subtask=subtask,
             state=SubtaskLifecycle.FAILED,
-            failure_reason=f"{type(exc).__name__}: {exc}"[:200],
+            failure_reason=_failure_reason(exc),
         )
     if result is None:
         return SubtaskOutcome(

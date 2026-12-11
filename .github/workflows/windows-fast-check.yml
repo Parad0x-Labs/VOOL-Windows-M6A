@@ -36,7 +36,7 @@ jobs:
       - name: Install verification dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev,browser,companion,evm]" -c .github/ci-constraints.txt
+          python -m pip install -e ".[dev,browser,companion,evm,keys]" -c .github/ci-constraints.txt
       - name: Lint (pinned ruff)
         run: python -m ruff check .
       - name: Lint explicit text encodings (PLW1514, preview rule)

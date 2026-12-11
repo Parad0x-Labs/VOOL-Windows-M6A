@@ -216,8 +216,13 @@ def test_off_windows_the_pdf_helper_is_still_run(off_windows, monkeypatch, a_pdf
         return SimpleNamespace(returncode=0, stdout='{"status": "ok", "pages_total": 1, "pages_read": 1, "page_text": ["hi"]}', stderr="")
 
     monkeypatch.setattr(pdf_tools.subprocess, "run", fake_run)
+    # Mac 0.8.0 reads with the confined pypdf reader first and starts the macOS helper only when that reader has no
+    # answer, on macOS with a real system Python: that route, off Windows, still runs the helper.
+    monkeypatch.setattr(pdf_tools, "_uses_pdfkit", lambda: True)
+    monkeypatch.setattr(pdf_tools, "_system_python_runs", lambda: True)
+    monkeypatch.setattr(pdf_tools, "_extract_portable", lambda *a, **k: {"status": "missing_dependency", "reason": "no decoder"})
     result = pdf_tools.extract_text(str(a_pdf))
-    assert result["status"] == "ok"
+    assert result["status"] == "ok" and result["source"] == "pdfkit", result
     assert ran == ["/usr/bin/python3"]
 
 
@@ -455,6 +460,10 @@ def test_sabotage_without_the_guard_pdf_reading_spawns_the_posix_interpreter(win
 
     monkeypatch.setattr(posix_tools, "refused", lambda path: False)
     monkeypatch.setattr(posix_tools, "active", lambda: False)
+    # Mac 0.8.0's macOS route (its confined pypdf reader has no answer, so the PDFKit helper starts).
+    monkeypatch.setattr(pdf_tools, "_uses_pdfkit", lambda: True)
+    monkeypatch.setattr(pdf_tools, "_system_python_runs", lambda: True)
+    monkeypatch.setattr(pdf_tools, "_extract_portable", lambda *a, **k: {"status": "missing_dependency", "reason": "no decoder"})
     with pytest.raises(AssertionError, match="spawned /usr/bin/python3"):
         pdf_tools.extract_text(str(a_pdf))
     assert windows.spawns == ["/usr/bin/python3"]
@@ -489,7 +498,6 @@ def test_the_recorder_flags_the_windows_landing_places(monkeypatch) -> None:
 _APPLE_NOTES_REQUESTS = (
     "make an Apple note called test",
     "make me an apple note about the trip",
-    "add this to Apple Notes: call the bank",
     "put call the bank in apple notes",
     "new apple note: milk",
 )
@@ -503,6 +511,8 @@ _PARSER_CLAIMED_APPLE_NOTES = (
     "create an apple note called groceries with milk",
     "list my Apple notes",
     'delete my Apple note "Plan"',
+    # Mac 0.8.0's note recognizer reads this one as a save_note (VOOL's own notes), on every host.
+    "add this to Apple Notes: call the bank",
 )
 
 

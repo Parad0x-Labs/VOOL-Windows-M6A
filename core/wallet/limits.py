@@ -25,7 +25,8 @@ from dataclasses import dataclass
 from core.wallet.store import connection
 
 DAY_SECONDS = 86_400
-#: Conservative defaults for a testnet slice (minor units): per-tx, daily, per-destination-daily.
+#: Conservative defaults on every network, Mainnet included (minor units): per-tx, daily, per-destination-daily.
+#: 0.1 SOL / 10 USDC / 0.01 ETH a payment until the owner raises them with the wallet credential (custody.prove_owner).
 DEFAULT_LIMITS = {
     "SOL": (100_000_000, 500_000_000, 250_000_000),
     "USDC": (10_000_000, 50_000_000, 25_000_000),
@@ -96,6 +97,12 @@ def global_daily_minor() -> int:
         return 0
 
 
+def loosens(current: SpendLimits, wanted: SpendLimits) -> bool:
+    """Whether ``wanted`` lets through anything ``current`` refuses: any one cap raised. Lowering is never gated."""
+    return (int(wanted.per_tx_minor) > int(current.per_tx_minor) or int(wanted.daily_minor) > int(current.daily_minor)
+            or int(wanted.per_destination_daily_minor) > int(current.per_destination_daily_minor))
+
+
 def set_limits(wallet_id: str, asset: str, limits: SpendLimits) -> SpendLimits:
     with connection() as conn:
         conn.execute(
@@ -104,6 +111,22 @@ def set_limits(wallet_id: str, asset: str, limits: SpendLimits) -> SpendLimits:
             (str(wallet_id), str(asset).upper(), int(limits.per_tx_minor), int(limits.daily_minor), int(limits.per_destination_daily_minor)),
         )
     return limits
+
+
+def set_limits_unless_raised(wallet_id: str, asset: str, wanted: SpendLimits, *, proven: bool) -> SpendLimits | None:
+    """Store ``wanted`` in one transaction with the read it is compared against. Returns None (nothing stored) when
+    ``wanted`` raises a cap over what is stored NOW and the owner's credential was not proven for this write: a cap
+    lowered since the caller's first read is never put back up by a write that was only checked against the old one."""
+    with connection() as conn:
+        _begin_immediate(conn)
+        if not proven and loosens(_load_limits(conn, wallet_id, asset), wanted):
+            return None
+        conn.execute(
+            "INSERT INTO wallet_limits (wallet_id, asset, per_tx_minor, daily_minor, per_destination_daily_minor) VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT(wallet_id, asset) DO UPDATE SET per_tx_minor = excluded.per_tx_minor, daily_minor = excluded.daily_minor, per_destination_daily_minor = excluded.per_destination_daily_minor",
+            (str(wallet_id), str(asset).upper(), int(wanted.per_tx_minor), int(wanted.daily_minor), int(wanted.per_destination_daily_minor)),
+        )
+    return wanted
 
 
 def _load_limits(conn, wallet_id: str, asset: str) -> SpendLimits:
@@ -160,17 +183,39 @@ def is_frozen() -> bool:
         return _frozen(conn)
 
 
-def set_frozen(frozen: bool) -> bool:
-    """Flip the panic freeze; returns the PRIOR state."""
+def set_frozen(frozen: bool, *, require_pin: bool = False, wallet_id: str = "", credential: str | None = None) -> bool:
+    """Flip the freeze; a phone/Settings freeze retains a durable PIN requirement."""
+    from core.wallet import pilot_custody
+    from core.wallet.errors import WalletFault
     from core.wallet.store import utcnow
 
+    protection_key = "spend_freeze_requires_pin"
+    verified = False
+    if not frozen:
+        with connection() as conn:
+            row = conn.execute("SELECT value FROM wallet_controls WHERE key=?", (protection_key,)).fetchone()
+            protected = bool(row and row[0] == "1")
+        if protected or require_pin:
+            if not wallet_id or credential is None:
+                raise WalletFault("wallet_approval_rejected", context={"reason": "freeze_requires_wallet_pin"})
+            # Credential refusals write their own durable throttle; prove outside our writer.
+            pilot_custody.prove_credential(wallet_id, credential, source_context={"surface": "mobile_settings"})
+            verified = True
     with connection() as conn:
+        _begin_immediate(conn)
+        row = conn.execute("SELECT value FROM wallet_controls WHERE key=?", (protection_key,)).fetchone()
+        protected = bool(row and row[0] == "1")
+        if not frozen and protected and not verified:
+            raise WalletFault("wallet_approval_rejected", context={"reason": "freeze_requires_wallet_pin"})
         before = _frozen(conn)
-        conn.execute("INSERT INTO wallet_controls (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", (_FREEZE_KEY, "1" if frozen else "0", utcnow()))
+        for key, value in (
+            (_FREEZE_KEY, "1" if frozen else "0"),
+            (protection_key, "1" if frozen and (require_pin or protected) else "0"),
+        ):
+            conn.execute("INSERT INTO wallet_controls (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at", (key,value,utcnow()))
         if before != bool(frozen):
             from core.wallet import controls
 
-            # a signed transfer that has not been sent sees every freeze change, including one that was undone
             controls.bump(conn, "freeze")
     return before
 

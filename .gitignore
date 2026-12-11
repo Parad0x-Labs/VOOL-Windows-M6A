@@ -272,3 +272,6 @@ tests/test_floor_chat_bridge.py
 # The install marker belongs only in an installed {app}\app (installer/bundle/build_bundle.ps1 stages it);
 # a checkout that held it would take the launcher and broker from its parent folder.
 .vool-install
+# Private web helper programs: fetched and checked at build time (installer/private_web_helpers.py)
+/third_party/tor/
+/third_party/wireproxy/

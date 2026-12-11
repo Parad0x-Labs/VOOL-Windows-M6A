@@ -9,9 +9,10 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-# Named as a 2B model, like every other served stub: the hardware-fit gate sizes an unmeasured local
-# model from the <n>b in its name, and "8b" (7.5 GB) does not fit an 8 GB graphics card (6.8 GB usable).
-MODEL = "qwen3-stub:2b"
+# Named as a 4B model: the hardware-fit gate sizes an unmeasured local model from the <n>b in its name, and
+# "8b" (7.5 GB) does not fit an 8 GB graphics card (6.8 GB usable); 4b does. Mac 0.8 sends a model under the
+# 4.0B tool floor its turn with no tools, so a "2b" stub could never propose the payments these rows drive.
+MODEL = "qwen3-stub:4b"
 _PAY_RE = re.compile(r"pay\s+(?P<amount>\d+)\s+lamports?\s+to\s+(?P<dest>[1-9A-HJ-NP-Za-km-z]{32,44})(?:\s+for\s+(?P<memo>[^\n.?!]+))?", re.I)
 _SEND_RE = re.compile(r"send\s+(?P<amount>\d+(?:\.\d+)?)\s+(?P<asset>SOL|ETH|BNB)\s+(?:on\s+(?P<chain>solana|base|ethereum|bnb|robinhood|arbitrum)\s+)?to\s+(?P<dest>0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})(?:\s+on\s+(?P<chain2>solana|base|ethereum|bnb|robinhood|arbitrum))?(?:\s+for\s+(?P<memo>[^\n.?!]+))?", re.I)
 #: the recipient first, with no "to" ("pay 0x... 1 USDC on base")
@@ -75,7 +76,7 @@ class PromptRoutedProvider:
                 # rig does, so the resource governor never plans a load for it and the memory gate keeps
                 # protecting the machine from real models only.
                 if self.path.startswith("/api/tags") or self.path.startswith("/api/ps"):
-                    return self._send({"models": [{"name": MODEL, "model": MODEL, "size": 1, "size_vram": 1, "details": {"parameter_size": "2B", "quantization_level": "Q4_K_M"}}]})
+                    return self._send({"models": [{"name": MODEL, "model": MODEL, "size": 1, "size_vram": 1, "details": {"parameter_size": "4B", "quantization_level": "Q4_K_M"}}]})
                 return self._send({"version": "0.0.0-stub"})
 
             def do_POST(self) -> None:

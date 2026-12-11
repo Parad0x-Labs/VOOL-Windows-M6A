@@ -165,15 +165,3 @@ def test_the_served_skill_rig_stops_its_daemon_tree_without_posix_signals(tmp_pa
     daemon.proc = _sleeping_own_child()
 
     _stop_a_rig_daemon_as_windows(monkeypatch, _served_skill_rig, daemon, "proc")
-
-
-def test_the_usepod_served_rig_stops_its_daemon_tree_without_posix_signals(monkeypatch) -> None:
-    """`tests.usepod.test_usepod_served_flow.UsePodServedDaemon.stop` has the same
-    Windows crash. Same fix: stop the rig's OWN daemon and the processes it started."""
-    from tests.usepod import test_usepod_served_flow
-
-    daemon = test_usepod_served_flow.UsePodServedDaemon.__new__(
-        test_usepod_served_flow.UsePodServedDaemon)
-    daemon.process = _sleeping_own_child()
-
-    _stop_a_rig_daemon_as_windows(monkeypatch, test_usepod_served_flow, daemon, "process")

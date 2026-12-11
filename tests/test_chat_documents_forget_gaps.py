@@ -142,7 +142,8 @@ def test_a_later_forget_of_the_neutral_names_words_verifies(tmp_path, receipts, 
     assert handled and reply.startswith("Forget applied"), reply
     assert receipts[-1]["stores"]["chat_documents"]["status"] == "verified", receipts[-1]["stores"]["chat_documents"]
     assert not ca.documents_carrying(chat, token)
-    assert token.lower() not in ca._read_manifest(doc["id"])["name"].lower()
+    # Mac 0.8 matches whole words (`_carries`): "document-..." does not carry the word "doc".
+    assert not ca._carries(ca._read_manifest(doc["id"])["name"], token)
 
 
 def test_the_neutral_name_skips_any_candidate_carrying_the_token():

@@ -136,6 +136,7 @@ class TestNoWordCountRejection:
         assert subtasks[0].arguments["location"] == "ho chi minh city"
         assert subtasks[0].arguments["extraction_confidence"] == "tail_fallback"
 
+    @pytest.mark.usefixtures("enable_web")
     def test_four_word_location_reaches_the_provider_call_intact(self) -> None:
         """End-to-end through `_run_weather_subtask` (mocked network, not just the plan) -- proves
         the runner does not independently re-reject a long `tail_fallback` candidate before ever

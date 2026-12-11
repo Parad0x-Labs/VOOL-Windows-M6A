@@ -36,13 +36,16 @@ def world(monkeypatch):
         state["inventory_reads"] += 1
         return state["installed"]
 
-    def post(url, json=None, timeout=None):
+    def post(url, json=None, timeout=None, **_kwargs):
         state["posts"].append(url)
         return _Response(state["status"], {"message": {"content": '{"facts": []}'}})
 
     monkeypatch.setattr("sandbox.job_runner._is_windows_platform", lambda: state["windows"])
     monkeypatch.setattr("core.local_ollama_inventory.installed_ollama_model_names", inventory)
     monkeypatch.setattr(fact_extractor.requests, "post", post)
+    # Mac 0.8.0: the facts are written under the forget fence, after the chat's forget list is read; this stand-in
+    # memory has no forget record, so the list is empty (nothing forgotten), as on a fresh store.
+    monkeypatch.setattr("core.memory.revocation.revoked_tokens", lambda *a, **k: frozenset())
     yield state
     fact_extractor.reset_model_presence_for_tests()
 

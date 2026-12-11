@@ -150,13 +150,11 @@ SETTINGS_READS = (
 )
 MODELS_AND_PROVIDERS_READS = (
     ("/api/cloud/model", {}),
-    ("/api/cloud/usepod/discovery", {}),
     ("/api/cloud/spend-limits", {}),
     ("/api/models/local", {}),
     ("/api/cloud/models", {}),
     ("/api/cloud/models", {"provider": ["openrouter"]}),
     ("/api/cloud/models", {"provider": ["openai"]}),
-    ("/api/cloud/models", {"provider": ["usepod"]}),
 )
 
 
@@ -189,7 +187,7 @@ def test_opening_models_and_providers_makes_no_contact(profile_env, windows, soc
 
 def test_models_and_providers_refresh_press_makes_no_contact(profile_env, windows, sockets):
     agent = make_agent()
-    for provider in ("openrouter", "usepod"):
+    for provider in ("openrouter",):
         response = served_get(agent, "/api/cloud/models", {"provider": [provider], "refresh": ["1"]})
         assert int(response.status) == 200, (provider, response.status)
     assert _outbound(sockets) == [], _outbound(sockets)
@@ -317,11 +315,19 @@ def test_the_default_lane_keeps_web_access_when_the_owner_turns_it_on(profile_en
     assert _local_only_egress_forbidden(default_turn, "https://93.184.216.34/search?q=x") == (False, "")
     # The default lane still contacts no cloud provider.
     assert windows_cloud_gate.door_refusal("https://openrouter.ai/api/v1/models") is not None
-    # "This computer only" is zero public egress, web included (its own contract, unchanged).
-    computer_only: dict = {}
-    assert auto_local_only_mode.bind_turn(computer_only, "vool-local-only") is True
-    assert effective_web_available(computer_only) is False
-    assert _local_only_egress_forbidden(computer_only, "https://93.184.216.34/search?q=x")[0] is True
+    # Mac 0.8 split Local Only in two. "Computer + web" blocks cloud models only and follows the Web
+    # lookups switch (Mac's 11 Nov owner decision; the Windows "Block web search in Local Only" switch,
+    # off by default, is the owner's way to close it, Jesse 9 Dec).
+    computer_and_web: dict = {}
+    assert auto_local_only_mode.bind_turn(computer_and_web, auto_local_only_mode.SELECTOR_VALUE) is True
+    assert effective_web_available(computer_and_web) is True
+    assert _local_only_egress_forbidden(computer_and_web, "https://93.184.216.34/search?q=x") == (False, "")
+    assert windows_cloud_gate.door_refusal("https://openrouter.ai/api/v1/models") is not None
+    # "Offline" is zero public egress, web included (the 0.7 "This computer only" contract).
+    offline: dict = {}
+    assert auto_local_only_mode.bind_turn(offline, auto_local_only_mode.OFFLINE_SELECTOR_VALUE) is True
+    assert effective_web_available(offline) is False
+    assert _local_only_egress_forbidden(offline, "https://93.184.216.34/search?q=x")[0] is True
     assert _outbound(sockets) == []
 
 
@@ -523,19 +529,18 @@ def test_off_windows_cloud_off_command_is_unchanged(profile_env, off_windows, so
 
 
 def test_a_provider_endpoint_on_this_machine_or_the_lan_is_not_cloud(profile_env, windows, sockets, monkeypatch):
-    """A UsePod origin or custom endpoint the owner points at their own hardware is local: the
-    Windows rule does not refuse it (IM Windows run 42783582031: a loopback UsePod stub's price feed
-    was cut). A public provider host is still refused, and deciding that resolves no name."""
+    """A custom endpoint the owner points at their own hardware, or any loopback URL, is local: the
+    Windows rule does not refuse it (IM Windows run 42783582031: a loopback provider stub's price feed
+    was cut). A public provider host, the retired UsePod origin included, is still refused, and
+    deciding that resolves no name."""
     from core import cloud_providers, windows_cloud_gate
-    from core.usepod import discovery
 
-    monkeypatch.setattr(discovery, "configured_origin", lambda: "http://127.0.0.1:8123")
     monkeypatch.setattr(cloud_providers, "custom_base_url", lambda: "http://192.168.1.5:1234/v1")
     assert windows_cloud_gate.cloud_off() is True
     for url in ("http://127.0.0.1:8123/v1/marketplace", "http://localhost:8123/v1/models",
                 "http://192.168.1.5:1234/v1/models", "http://[::1]:8123/v1/models"):
         assert windows_cloud_gate.is_cloud_provider_request(url) is False, url
-        assert windows_cloud_gate.door_refusal(url, "usepod", "keyless") is None, url
+        assert windows_cloud_gate.door_refusal(url, "custom", "keyless") is None, url
     for url in ("https://api.usepod.ai/v1/marketplace", "https://openrouter.ai/api/v1/models"):
         assert windows_cloud_gate.door_refusal(url, "", "keyless") is not None, url
     assert sockets == [], sockets
@@ -600,20 +605,30 @@ def test_a_lane_on_this_machine_reads_its_cached_catalog_row_while_off(profile_e
 
 
 def test_local_only_keeps_its_own_refusal_for_a_cloud_url_while_off(profile_env, windows, sockets):
-    """Cloud off and Local Only both refuse a cloud URL before any socket; under Local Only the owner
-    reads the Local Only sentence (the door checks it first), not the cloud-off line."""
-    from core import windows_cloud_gate
-    from core.auto_local_only_mode import CONTEXT_KEY, SELECTED_KEY, SELECTOR_VALUE
-    from core.remote_fetch_policy import RemoteFetchRefusedError, open_remote, remote_fetch_policy_scope
+    """Cloud off and Offline both refuse a cloud URL before any socket; in an Offline chat the owner
+    reads the Offline sentence (the door checks it first), not the cloud-off line. Mac 0.8's
+    "Computer + web" lane is not zero egress, so there the cloud gate answers with its own line."""
+    from core import auto_local_only_mode, windows_cloud_gate
+    from core.remote_fetch_policy import (
+        LOCAL_ONLY_EGRESS_DENIAL,
+        RemoteFetchRefusedError,
+        open_remote,
+        remote_fetch_policy_scope,
+    )
 
     url = "https://openrouter.ai/api/v1/chat/completions"
-    local_only = {"session_id": "cloud-off-local-only", CONTEXT_KEY: True, SELECTED_KEY: True,
-                  "requested_model": SELECTOR_VALUE}
-    with remote_fetch_policy_scope(local_only):
+    offline = {"session_id": "cloud-off-offline"}
+    assert auto_local_only_mode.bind_turn(offline, auto_local_only_mode.OFFLINE_SELECTOR_VALUE) is True
+    with remote_fetch_policy_scope(offline):
         with pytest.raises(RemoteFetchRefusedError) as caught:
             open_remote(urllib.request.Request(url), timeout=1.0)
     assert not isinstance(caught.value, windows_cloud_gate.CloudContactRefused)
-    assert "local only" in str(caught.value).lower(), str(caught.value)
+    assert str(caught.value) == LOCAL_ONLY_EGRESS_DENIAL, str(caught.value)
+    computer_and_web = {"session_id": "cloud-off-computer-and-web"}
+    assert auto_local_only_mode.bind_turn(computer_and_web, auto_local_only_mode.SELECTOR_VALUE) is True
+    with remote_fetch_policy_scope(computer_and_web):
+        with pytest.raises(windows_cloud_gate.CloudContactRefused):
+            open_remote(urllib.request.Request(url), timeout=1.0)
     with remote_fetch_policy_scope({"session_id": "cloud-off-default-lane"}):
         with pytest.raises(windows_cloud_gate.CloudContactRefused):
             open_remote(urllib.request.Request(url), timeout=1.0)

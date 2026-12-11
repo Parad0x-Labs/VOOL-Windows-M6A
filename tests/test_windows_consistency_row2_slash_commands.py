@@ -88,17 +88,20 @@ def test_an_absolute_path_is_still_not_a_command_on_windows(monkeypatch) -> None
 
 
 def test_mac_and_linux_replies_are_byte_identical(monkeypatch) -> None:
+    # Pinned to Mac 0.8.0's own words for these commands (they changed from 0.7.7's).
     monkeypatch.setattr(gate, "_IS_WINDOWS", False)
     new_session = (
-        "New session: use the `+ New` button in the chat sidebar. Slash `/new` is not a wired command in this runtime."
+        "To start a new session, use the + New button in the chat sidebar \u2014 that slash shortcut doesn't work here."
     )
     other = (
-        "That slash command is not wired here. Use plain language, the `New session` button, or open "
-        "`http://127.0.0.1:11435/trace` for the runtime rail."
+        "That shortcut doesn't work here. Just write what you want in plain words, or use the New session button "
+        "to start fresh."
     )
     for command in _NEW_CHAT:
         assert _reply(command) == new_session
-    assert _reply("/trace") == "Open the live trace rail at `http://127.0.0.1:11435/trace`."
+    assert _reply("/trace") == (
+        "That shortcut doesn't open anything by itself. Ask me what I just did and I'll tell you here in the chat."
+    )
     assert _reply("/help") == other
     assert _reply("/stop") == other
 

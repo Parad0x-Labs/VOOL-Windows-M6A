@@ -41,6 +41,9 @@ def windows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Path]:
     for folder in folders.values():
         folder.mkdir()
     monkeypatch.setattr(windows_known_folders, "program_files_folders", lambda: [str(f) for f in folders.values()])
+    # Settings > Web lookups on, as the launchers set it (VOOL_ENABLE_WEB): since Mac 0.8.0 the browser
+    # provider is left out of the chain while it is off.
+    monkeypatch.setattr(policy_engine, "allow_web_fallback", lambda: True)
     # Everything the old lookup would have taken, planted where it looked:
     # a browser on PATH under Linux and Windows names ...
     on_path = tmp_path / "bin"

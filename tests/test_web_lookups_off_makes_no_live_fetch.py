@@ -46,6 +46,15 @@ def sockets(monkeypatch):
     return attempts
 
 
+def _windows(monkeypatch):
+    """The runner's own refusal is Windows-only since Mac 0.8.0 (`live_data_runner._web_lookups_off`); off
+    Windows Mac's `_web_switch_refusal` and the fetch door answer in Mac's words. Both Windows seams on."""
+    from core import posix_tools, windows_write_gate
+
+    monkeypatch.setattr(windows_write_gate, "_IS_WINDOWS", True)
+    monkeypatch.setattr(posix_tools, "_IS_WINDOWS", True)
+
+
 def _off(monkeypatch):
     monkeypatch.setattr(policy_engine, "allow_web_fallback", lambda: False)
 
@@ -60,6 +69,7 @@ def _unreadable(monkeypatch):
 @pytest.mark.parametrize("switch", [_off, _unreadable], ids=["off", "unreadable"])
 @pytest.mark.parametrize("subtask", _SUBTASKS, ids=lambda s: s.operation)
 def test_the_runner_refuses_before_any_network_attempt(monkeypatch, sockets, switch, subtask) -> None:
+    _windows(monkeypatch)
     switch(monkeypatch)
     outcome = live_data_runner._run_one(subtask, timeout_s=1.0)
     assert outcome.state is SubtaskLifecycle.FAILED
@@ -81,7 +91,8 @@ def test_each_fetch_function_refuses_on_its_own(monkeypatch, sockets, switch) ->
         lambda: water_temperature_lookup("Nice", timeout_s=1.0),
     )
     for call in calls:
-        with pytest.raises(RemoteFetchRefusedError, match="Web lookups is off"):
+        # The web lanes raise the door's own denial (`web_lookups_off`, Mac 0.8.0); sea temperature says it in words.
+        with pytest.raises(RemoteFetchRefusedError, match=r"Web lookups is off|web_lookups_off"):
             call()
     assert sockets == []
 
@@ -107,6 +118,7 @@ def test_the_conductor_market_node_makes_no_network_attempt_with_the_switch_off(
 
     from core.conductor import operations
 
+    _windows(monkeypatch)
     _off(monkeypatch)
     monkeypatch.setattr(operations, "_turn_forbids", lambda node, ctx, toolset: False)
     node = SimpleNamespace(arguments={"asset_key": "bitcoin", "entity": "Bitcoin", "kind": "crypto"})

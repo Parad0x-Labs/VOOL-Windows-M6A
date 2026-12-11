@@ -103,5 +103,6 @@ def test_on_windows_the_wallet_status_never_says_minor_units(solana_wallet, monk
 
 def test_off_windows_the_wallet_status_is_left_as_it_was(solana_wallet, monkeypatch) -> None:
     monkeypatch.setattr(gate, "_IS_WINDOWS", False)
-    text = _tool("wallet.status").response_text
-    assert "Limits (SOL minor units): " in text, text
+    result = _tool("wallet.status")
+    # Mac 0.8.0's own status head (it no longer says "Limits (SOL minor units)").
+    assert result.response_text.startswith(rt._wallet_status_head(result.details["status"])), result.response_text

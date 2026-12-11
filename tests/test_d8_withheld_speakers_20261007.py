@@ -20,11 +20,22 @@ from core.memory_grounding import memory_record_rows, question_names_someone_in_
 from tests.test_question_date_time_leg_20261002 import _hash_backend
 
 RECORDS_LEAD = "That is not mentioned in the records I have from our conversations"
-LIVE_LEAD = "I can't publish an answer to this: it needed current information"
+#: The live notice for these turns. They ran no lookup, so since red team R3-03 (2026-11-12) the notice says so
+#: instead of "I looked this up"; what this file pins is that it is the live notice, not the records refusal.
+LIVE_LEAD = "I didn't look anything up for this, and I had nothing to check the answer I wrote against"
 TIM = ("<retrieved_context>\n- user said (stated 2024-01-07): Session date: 7 January, 2024\n"
        "Tim: Great news - I'm finally in the study abroad program I applied for! Next month, I'm off to Ireland.\n"
        "</retrieved_context>")
 JAMES_MARKER = {"summary": "James", "withheld_speaker": "James", "withheld": True}
+
+
+@pytest.fixture(autouse=True)
+def _no_withheld_names_outlive_the_test():
+    """The served retrieval below leaves "James" in this thread's capsule telemetry, and a later file's turn that
+    retrieves nothing then reads it as its own withheld speakers (Windows shard 3 on 854cad2e:
+    publish_memory_records_for_turn added 3 rows, not 1). Each test here leaves the telemetry as it found none."""
+    yield
+    cr.reset_retrieval_telemetry()
 
 
 def _lifecycle(question: str, rows):

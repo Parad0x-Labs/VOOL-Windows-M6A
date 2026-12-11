@@ -76,8 +76,15 @@ def test_on_windows_no_native_pdf_definition_is_published(windows) -> None:
     assert not [item.intent for item in definitions if item.intent in PDF_INTENTS]
 
 
+def _offered_off_windows() -> set[str]:
+    """Mac 0.8.0 offers pdf.ocr only where Apple's Vision runs (core.pdf_tools.ocr_available, ledger V-043)."""
+    from core.pdf_tools import ocr_available
+
+    return set(PDF_INTENTS) if ocr_available() else {"pdf.extract_text"}
+
+
 def test_off_windows_the_pdf_tools_are_still_offered(off_windows) -> None:
-    assert _offered_intents() >= PDF_INTENTS
+    assert _offered_intents() & PDF_INTENTS == _offered_off_windows()
 
 
 def test_on_windows_the_pdf_contracts_say_why_in_windows_words(windows) -> None:
@@ -107,7 +114,7 @@ def test_off_windows_the_capability_ledger_still_offers_pdf_reading(off_windows)
 
     row = next(r for r in runtime_execution_capability_ledger() if r["capability_id"] == "pdf.read")
     assert row["supported"] is True
-    assert set(row["dispatchable_intents"]) == PDF_INTENTS
+    assert set(row["dispatchable_intents"]) == _offered_off_windows()
 
 
 def test_on_windows_the_operation_catalog_text_does_not_list_pdf(windows) -> None:

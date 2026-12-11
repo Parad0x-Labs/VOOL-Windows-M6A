@@ -22,7 +22,7 @@ from core.web.api.service import _runtime_model_catalog
 from installer.bundle.bundle_supervisor import BundleSupervisor
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-CERTIFIED_AUTHOR = "qwen3:8b"
+CERTIFIED_AUTHOR = "qwen3.5:4b"  # Mac 0.8 base tier (Windows 0.8 follows Mac, Jesse 9 Dec)
 
 
 def _bundle_build_default_model() -> str:

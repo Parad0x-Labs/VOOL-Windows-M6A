@@ -141,9 +141,13 @@ class SessionHandle:
 
         from playwright.sync_api import sync_playwright
 
-        from core.vool_browser.engine import isolation_launch_flags
+        from core.vool_browser.engine import isolation_launch_flags, start_quiet
 
         try:
+            # The engine's own services that only a profile's settings switch off: written
+            # before its first start, inside the same try, so a profile that cannot take
+            # them never starts an engine.
+            start_quiet(self.profile_dir)
             with sync_playwright() as driver:
                 # Playwright owns the user-data-dir flag (it refuses the raw
                 # argument); the profile itself is still OURS — the disposable
@@ -153,6 +157,15 @@ class SessionHandle:
                     flag for flag in isolation_launch_flags(profile_dir=str(self.profile_dir))
                     if not flag.startswith("--user-data-dir=")
                 ]
+                from core import private_web
+
+                route = private_web.browser_route()
+                if route.problem:
+                    raise RuntimeError(route.problem)
+                launch_options: dict[str, Any] = {}
+                if route.playwright_proxy is not None:
+                    flags += list(route.flags)
+                    launch_options["proxy"] = route.playwright_proxy
                 context = driver.chromium.launch_persistent_context(
                     user_data_dir=str(self.profile_dir),
                     headless=self.headless,
@@ -161,6 +174,7 @@ class SessionHandle:
                     # Downloads are VOOL's (ops._fetch_bounded), never the engine's: Edge on Windows
                     # writes a browser-handled download into the user's Downloads folder first.
                     accept_downloads=False,
+                    **launch_options,
                 )
                 page = context.new_page()
                 self._pid = self._engine_pid(str(self.profile_dir))
@@ -213,8 +227,8 @@ class SessionHandle:
 
         try:
             out = subprocess.run(
-                ["/bin/ps", "-axo", "pid=,command="] if sys.platform == "darwin"
-                else ["ps", "-axo", "pid=,command="],
+                ["/bin/ps", "-axwwo", "pid=,command="] if sys.platform == "darwin"
+                else ["ps", "-axwwo", "pid=,command="],
                 capture_output=True, text=True, timeout=10).stdout
         except Exception:
             return 0
