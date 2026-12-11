@@ -63,6 +63,7 @@ def home(tmp_path, monkeypatch) -> Path:
     for name in ("Desktop", "Downloads", "Documents"):
         (home / name).mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # Windows: Path.home() reads USERPROFILE, not HOME
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     workspace = tmp_path / "workspace"
     workspace.mkdir()

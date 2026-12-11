@@ -295,7 +295,7 @@ def test_a_person_makes_their_own_browser_plugin_and_it_runs(browser, site, tmp_
     folder = Path(made["folder"])
     # Their plugins live beside the installed ones, never inside them, and nothing is installed yet.
     assert folder.parent.name == "my-browser-plugins" and lifecycle.records() == []
-    assert sorted(str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file()) == [
+    assert sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()) == [  # "/" on Windows too
         ".codex-plugin/plugin.json", "README.txt", "extension/manifest.json", "extension/page.js"]
     assert look(browser, base, "before", hits)["advert_shown"] is True
 

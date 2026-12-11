@@ -39,7 +39,7 @@ from pathlib import Path
 import pytest
 
 TSV = Path(__file__).with_name("CLOUD-OPTIN-103.tsv")
-EXPECTED_COUNT = 103
+EXPECTED_COUNT = 115  # 0.8: +12 Mac 0.8 direct-helper rows (tests/disclosure/test_direct_helpers.py)
 FIXTURE = "windows_cloud_opted_in"
 
 

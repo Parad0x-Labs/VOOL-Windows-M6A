@@ -40,6 +40,7 @@ def setup(tmp_path, monkeypatch):
         (home / rel).parent.mkdir(parents=True, exist_ok=True)
         (home / rel).write_text("Boiler service booked with HeatCo." if "boiler" in rel else "x" * 64, encoding="utf-8")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # Windows: Path.home() reads USERPROFILE, not HOME
     monkeypatch.setenv(route.FLAG_ENV, "1")
     rc.configure_runtime_continuity_db_path(tmp_path / "state.db")
     shown: list[str] = []

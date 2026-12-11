@@ -23,6 +23,7 @@ def home(tmp_path, monkeypatch):
     home = tmp_path / "person"
     (home / "Desktop").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # Windows: Path.home() reads USERPROFILE, not HOME
     from tests.gauntlet import harness
 
     harness.install(monkeypatch)

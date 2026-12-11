@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import socket
 import ssl
@@ -37,7 +38,9 @@ def https_service(tmp_path, request):
     errors = (tmp_path / "service-errors.txt").open("w")
     child = subprocess.Popen([sys.executable, str(Path(__file__).with_name("plugin_https_fixture_server.py"))],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True, start_new_session=True,
-                             env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
+                             env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                                  # Windows: Python cannot start without SYSTEMROOT (random seeding fails).
+                                  **({"SYSTEMROOT": os.environ["SYSTEMROOT"]} if os.name == "nt" else {})})
     child.stdin.write(json.dumps({"access": access, "log": str(log), "certificate": str(certificate), "private_key": str(server_key),
                                  "tool_dispatch": getattr(request, "param", {}).get("tool_dispatch", False), "requests_log": str(tmp_path / "provider-requests.jsonl")}) + "\n")
     child.stdin.flush()

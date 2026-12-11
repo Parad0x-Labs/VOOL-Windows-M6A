@@ -32,6 +32,7 @@ def someone(person_env, monkeypatch, tmp_path_factory):
     for room in ("Desktop", "Documents", "Downloads"):
         (home / room).mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # Windows: Path.home() reads USERPROFILE, not HOME
     assert Path("~").expanduser() == home
     return home
 

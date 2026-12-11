@@ -64,6 +64,7 @@ def home(tmp_path, monkeypatch):
         os.utime(path, (now - age * 3600, now - age * 3600))
     (root / "Downloads" / "notes.txt").write_text("not a picture")
     monkeypatch.setenv("HOME", str(root))
+    monkeypatch.setenv("USERPROFILE", str(root))  # Windows: Path.home() reads USERPROFILE, not HOME
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: root))
     sent: list[str] = []
     import core.authorized_tool_execution as ate

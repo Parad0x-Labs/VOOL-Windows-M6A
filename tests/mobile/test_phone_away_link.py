@@ -26,9 +26,13 @@ FAKE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_tor.py"
 
 @pytest.fixture
 def tor(tmp_path, monkeypatch):
-    launcher = tmp_path / "tor"
-    launcher.write_text(f'#!/bin/sh\nexec {sys.executable} {FAKE} "$@"\n')
-    launcher.chmod(0o755)
+    if sys.platform == "win32":  # Windows runs no #! script: a .cmd launcher hands on the same arguments
+        launcher = tmp_path / "tor.cmd"
+        launcher.write_text(f'@"{sys.executable}" "{FAKE}" %*\r\n')
+    else:
+        launcher = tmp_path / "tor"
+        launcher.write_text(f'#!/bin/sh\nexec {sys.executable} {FAKE} "$@"\n')
+        launcher.chmod(0o755)
     monkeypatch.setenv("FAKE_TOR_BOOTSTRAP", "never")  # the address must not wait for the network
     runtime = TorRuntime(data_dir=tmp_path / "tor-data", binary=str(launcher))
     monkeypatch.setattr(tor_runtime, "shared", lambda: runtime)
